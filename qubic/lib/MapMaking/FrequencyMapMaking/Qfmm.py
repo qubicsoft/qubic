@@ -384,16 +384,12 @@ class PipelineFrequencyMapMaking:
             "detector_nep": float(self.params["QUBIC"]["NOISE"]["detector_nep"]),
             "synthbeam_kmax": self.params["QUBIC"]["SYNTHBEAM"]["synthbeam_kmax"],
             "synthbeam_fraction": self.params["QUBIC"]["SYNTHBEAM"]["synthbeam_fraction"],
-<<<<<<< HEAD
-            "interp_projection" : False,                # Use a bilinear interpolation during TOD generation
-=======
             "interp_projection": self.params["QUBIC"]["interp"],
             "instrument_type": self.params["QUBIC"]["instrument"],
             "config": self.params["QUBIC"]["configuration"],
             "random_pointing": self.params["QUBIC"]["POINTINGS"]["random_pointing"],
             "sweeping_pointing": self.params["QUBIC"]["POINTINGS"]["sweeping_pointing"],
             "repeat_pointing": self.params["QUBIC"]["POINTINGS"]["repeat_pointing"],
->>>>>>> origin/master
         }
 
         ### Get the default dictionary

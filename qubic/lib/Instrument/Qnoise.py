@@ -13,22 +13,8 @@ class QubicNoise:
 
         self.rng_noise = rng_noise
 
-<<<<<<< HEAD
-        d["TemperatureAtmosphere150"] = None
-        d["TemperatureAtmosphere220"] = None
-        d["EmissivityAtmosphere150"] = None
-        d["EmissivityAtmosphere220"] = None
-        d["detector_nep"] = detector_nep
-        self.npointings = npointings
-        d["npointings"] = npointings
-        d["comm"] = comm
-        d["nprocs_instrument"] = size
-        d["nprocs_sampling"] = 1
-        d["interp_projection"] = False
-=======
         self.seed_photon = rng_noise.integers(10000000)
         self.seed_detector = rng_noise.integers(10000000)
->>>>>>> origin/master
 
         self.dict = d.copy()
 

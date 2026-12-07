@@ -1,6 +1,7 @@
 import numpy as np
 from scipy.interpolate import interp1d, RegularGridInterpolator, LinearNDInterpolator
 import matplotlib.pyplot as plt
+import matplotlib.colors as clrs
 from scipy.fft import fftfreq, fft2, ifft2, fft, ifft
 import sys
 import os
@@ -464,7 +465,7 @@ def add_peaks(tt, nopeak_tod, tod, peaks_detected, interval, mask):
 # xlim = [9480, 9550]
 xlim = [10540, 10640]
 
-def make_coadded_maps_TES(tt, tod, scantype, newazt, newelt, ifile, thk=None, Tbath=None, T1K=None, TES_number="", nside=256, doplot=True,
+def make_coadded_maps_TES(tt, tod, scantype, newazt, newelt, scan_speed, ifile, thk=None, Tbath=None, T1K=None, TES_number="", nside=256, doplot=True,
                           check_back_forth=False, also_tod=False, clean_tod=True, tshift=None,
                           ObsName=None, new_method_clean=False, theo_sb=None, more="", simu=False, window=None,
                           boresight_angle=None):
@@ -475,6 +476,8 @@ def make_coadded_maps_TES(tt, tod, scantype, newazt, newelt, ifile, thk=None, Tb
     # - remove the detected peaks from raw TOD and replace them by a linear fit of raw data around peaks
     # - filter the result (highpass, to get rid of large scales)
     # - add the removed peaks again (difference between raw peaks and linear fit of filtered data around peaks)
+
+    # peak detection has to depend on scanning speed!
 
     ObsDate = ObsName[:10]
 
@@ -499,6 +502,10 @@ def make_coadded_maps_TES(tt, tod, scantype, newazt, newelt, ifile, thk=None, Tb
     # freq_sampling = 157.36 # Hz
     freq_sampling = 1/np.median(tt[1:] - tt[:-1]) # Hz
     # print("freq_sampling", freq_sampling)
+    ### What is the time taken to go cak and forth?
+    values_binned = pd.DataFrame(tt[scantype > 0]).groupby([scantype[scantype > 0]])
+    binned_tt = np.array(values_binned[0].mean())
+    t_back_forth = np.median(binned_tt[1:] - binned_tt[:-1]) # median scan period
 
     if ObsDate[:4] == "2022":
         # Inversion in signal
@@ -559,7 +566,7 @@ def make_coadded_maps_TES(tt, tod, scantype, newazt, newelt, ifile, thk=None, Tb
         # tod_no_peak = remove_peaks(tt, mytod.copy(), [pos_peak[ind_peak]], interval=[interval_peak[ind_peak]], mask=mask_elt)ind_peak = 100
         control_size = 1*freq_sampling # one second of data is used to compute the continuum in remove_peaks
         tod_no_peak = remove_peaks(tt, mytod.copy(), pos_peak, interval=interval_peak, mask=None, control_size=control_size)
-        mytod_3 = my_filt(tod_no_peak.copy())
+        mytod_3 = my_filt(tod_no_peak.copy(), t_back_forth)
         mytod_4 = add_peaks(tt, mytod_3.copy(), mytod, pos_peak, interval=interval_peak, mask=None)
         if doplot and True: # plot with raw tod vs filtered tod
             pmp.plot_tod_filtering(ObsName, TES_number, tt, mytod, tod_no_peak, mytod_4, protected_tod == 1, Tbath=Tbath, T1K=T1K, savefig=True)
@@ -629,12 +636,12 @@ def make_coadded_maps_TES(tt, tod, scantype, newazt, newelt, ifile, thk=None, Tb
                     print("No data in file {}".format(i))
                     continue
                 first_index = np.min(np.argwhere(mask))
-                mytod_1[mask] = my_filt(mytod[mask])
-                tod_ma_filt = my_filt_2(mytod[mask]) # bandpass instead of moving average then highpass
+                mytod_1[mask] = my_filt(mytod[mask], t_back_forth)
+                tod_ma_filt = my_filt_2(mytod[mask], t_back_forth) # bandpass instead of moving average then highpass
                 prominence = (5*np.std(tod_ma_filt), None) # 3 good filter
                 # prominence = None
                 data_peaks[mask] = tod_ma_filt
-                peaks_detected_, peaks_properties = find_peaks(data_peaks[mask], height=None, threshold=None, distance=10*freq_sampling, prominence=prominence, width=(1*freq_sampling, 8*freq_sampling), wlen=10*freq_sampling, rel_height=0.5, plateau_size=None)
+                peaks_detected_, peaks_properties = find_peaks(data_peaks[mask], height=None, threshold=None, distance=10/scan_speed*freq_sampling, prominence=prominence, width=(1/scan_speed*freq_sampling, 8/scan_speed*freq_sampling), wlen=10/scan_speed*freq_sampling, rel_height=0.5, plateau_size=None)
                 peaks_detected.append(peaks_detected_ + first_index)
                 widths.append(peaks_properties["widths"])
             # print("peaks_detected", peaks_detected)
@@ -667,7 +674,7 @@ def make_coadded_maps_TES(tt, tod, scantype, newazt, newelt, ifile, thk=None, Tb
         else:
             tod_no_glitches = mytod
         tod_no_peak = remove_peaks(tt, tod_no_glitches.copy(), peaks_detected, interval=interval_peak, mask=mask_elt)
-        mytod_3 = my_filt(tod_no_peak.copy())
+        mytod_3 = my_filt(tod_no_peak.copy(), t_back_forth)
         mytod_4 = add_peaks(tt, mytod_3.copy(), mytod, peaks_detected, interval=interval_peak, mask=mask_elt)
 
         if doplot and True: # these plots are peaks, Moon TOD and Moon TOD spectrum
@@ -709,7 +716,6 @@ def make_coadded_maps_TES(tt, tod, scantype, newazt, newelt, ifile, thk=None, Tb
     mask_map = mask_scan# * mask_elt
 
     center = [0, 90] # zenith
-
     mapsb, mapcount = healpix_map(newazt[mask_map], newelt[mask_map], final_tod[mask_map], nside=nside)
 
 
@@ -835,6 +841,8 @@ def make_coadded_maps_TES(tt, tod, scantype, newazt, newelt, ifile, thk=None, Tb
         new_mapsb_proj = mapsb_interpolator(np.moveaxis([XX, YY], 0, -1))
         if doplot:
             fig, ax = plt.subplots(figsize=(5, 5))
+            # plt.imshow(new_mapsb_proj, norm=clrs.SymLogNorm(linthresh=2e-3, linscale=1,
+            #                                   vmin=min_plot, vmax=max_plot, base=10))
             plt.imshow(new_mapsb_proj, vmin=min_plot, vmax=max_plot)
             for minor in [True, False]:
                 ax.set_xticks([], minor=minor)
@@ -905,7 +913,7 @@ def bessel_highpass_filter(data, *args, **kwargs):
     return sosfiltfilt(sos, data) # no phase but filter applied twice (forwards and backwards), because I use filtfilt instead of lfilter
 
 
-def my_filt_4(mytod): # utiliser cette fonction ?
+def my_filt_4(mytod): # utiliser cette fonction pour les glitches
     # Cuts are expressed in Hz, a back and forth scan takes 107.5 seconds
     fs = 157.36 # Hz # could be computed directly on TOD
     # lowcut = 4/107.5 # 4/107.5, i.e. half a forth (or back) scan
@@ -913,7 +921,7 @@ def my_filt_4(mytod): # utiliser cette fonction ?
     filt_tod = butter_highpass_filter(mytod, lowcut=lowcut, fs=fs, order=1) # Hz
     return filt_tod
 
-def my_filt_3(mytod): # utiliser cette fonction ?
+def my_filt_3(mytod): # utiliser cette fonction pour les glitches
     # Cuts are expressed in Hz, a back and forth scan takes 107.5 seconds
     fs = 157.36 # Hz # could be computed directly on TOD
     scan_period = 112 # s
@@ -924,12 +932,14 @@ def my_filt_3(mytod): # utiliser cette fonction ?
     filt_tod = butter_bandpass_filter(mytod, lowcut=lowcut, highcut=highcut, fs=fs, order=6) # Hz
     return filt_tod
 
-def my_filt_2(mytod): # utiliser cette fonction ?
+def my_filt_2(mytod, t_back_forth=None): # utiliser cette fonction ?
     # Cuts are expressed in Hz, a back and forth scan takes 107.5 seconds
     fs = 157.36 # Hz # could be computed directly on TOD
     # lowcut = 4/107.5 # 4/107.5, i.e. half a forth (or back) scan
-    lowcut = 8/107.5
-    highcut = 2/107.5*100/4 # 2/107.5*100/4, i.e. approx. 4 % of a forth (or back) scan --> passer à 2% parce que 4% est trop proche de la taille de la Lune (2/107.5*100/6 makes the Moon round but it's fine-tuned for it...)
+    if t_back_forth is None:
+        t_back_forth = 107.5
+    lowcut = 8/t_back_forth
+    highcut = 2/t_back_forth*100/4 # 2/107.5*100/4, i.e. approx. 4 % of a forth (or back) scan --> passer à 2% parce que 4% est trop proche de la taille de la Lune (2/107.5*100/6 makes the Moon round but it's fine-tuned for it...)
     # print("lowcut = {} Hz, highcut = {} Hz".format(lowcut, highcut))
     filt_tod = butter_bandpass_filter(mytod, lowcut=lowcut, highcut=highcut, fs=fs, order=8) # Hz
     # filt_tod = butter_pseudo_bandpass_filter(mytod, lowcut=lowcut, highcut=highcut, fs=fs, order=1) # Hz
@@ -939,10 +949,12 @@ def my_filt_2(mytod): # utiliser cette fonction ?
     # filt_tod = bessel_highpass_filter(mytod, lowcut=lowcut, fs=fs, order=5) # Hz
     return filt_tod
 
-def my_filt(mytod): # utiliser cette fonction ?
+def my_filt(mytod, t_back_forth=None): # utiliser cette fonction ?
     # Cuts are expressed in Hz, a back and forth scan takes 107.5 seconds
     fs = 157.36 # Hz # could be computed directly on TOD
-    lowcut = 4/107.5 # 4/107.5, i.e. half a forth (or back) scan
+    if t_back_forth is None:
+        t_back_forth = 107.5
+    lowcut = 4/t_back_forth # 4/107.5, i.e. half a forth (or back) scan
     # highcut = 2/107.5*100/2 # 2/107.5*100/4, i.e. approx. 4 % of a forth (or back) scan --> passer à 2% parce que 4% est trop proche de la taille de la Lune (2/107.5*100/6 makes the Moon round but it's fine-tuned for it...)
     # filt_tod = butter_bandpass_filter(mytod, lowcut=lowcut, highcut=highcut, fs=fs, order=2) # Hz
     # filt_tod = butter_pseudo_bandpass_filter(mytod, lowcut=lowcut, highcut=highcut, fs=fs, order=2) # Hz
@@ -1297,7 +1309,7 @@ def get_ft_phase_1D(lobe_pos, Nx):  # problème si pas de round ! pourquoi ? par
     '''
     px = lobe_pos
     x= np.arange(Nx)
-    ft_phase = np.exp(-2*np.pi*1j*x*round(-px)/Nx)
+    ft_phase = np.exp(-2 * np.pi * 1j * x * np.round(-px) / Nx)
     return ft_phase
 
 
@@ -1347,20 +1359,20 @@ def cos_window(Nx, Ny, lx=None,ly=None):
         lx=Nx*0.05/2
     if ly==None:
         ly=Ny*0.05/2
-    result = np.ones((Nx,Ny))
-    X,Y = np.meshgrid(np.arange(Nx),np.arange(Ny),indexing='ij')
+    result = np.ones((Nx, Ny))
+    X, Y = np.meshgrid(np.arange(Nx), np.arange(Ny), indexing='ij')
     whx = X <= lx
-    result[whx]=1/2.*(1-np.cos(np.pi/lx*X[whx]))
+    result[whx]=1/2.*(1 - np.cos(np.pi/lx*X[whx]))
     whx = X >= Nx-1-lx
-    result[whx]=1/2.*(1-np.cos(np.pi/lx*(Nx-1-X[whx])))
+    result[whx]=1/2.*(1 - np.cos(np.pi/lx*(Nx-1-X[whx])))
     why = Y <= ly
-    result[why]=result[why]*1/2.*(1-np.cos(np.pi/ly*Y[why]))  # pour faire les coins aussi
+    result[why]=result[why]*1/2.*(1 - np.cos(np.pi/ly*Y[why]))  # pour faire les coins aussi
     why = Y >= Ny-1-ly
-    result[why]=result[why]*1/2.*(1-np.cos(np.pi/ly*(Ny-1-Y[why])))  # pour faire les coins aussi
+    result[why]=result[why]*1/2.*(1 - np.cos(np.pi/ly*(Ny-1-Y[why])))  # pour faire les coins aussi
     return result
 
 
-def read_data(datadir, remove_t0=True, year_data="2022"):
+def read_data(datadir, remove_t0=True, year_data="2022", raw=False):
     """
     Reads QUBIC raw data: time and TOD, as well azimuth, elevation and 
     their corresponding time.
@@ -1388,23 +1400,35 @@ def read_data(datadir, remove_t0=True, year_data="2022"):
     a = qubicfp()
     a.read_qubicstudio_dataset(datadir)
     try: # the nodata method is better but harder to redo everytime I update qubicpack
-        tt, _ = a.tod()
+        tt, alltod = a.tod()
     except:
         print("\nThis file ({}) couldn't be read and will not be taken into account.\n".format(datadir))
         return None
-    # tt, alltod = a.tod()
+    if not raw:
+        # tt, alltod = a.tod() # already done
+        # alltod = alltod.astype(np.uint32) # this kills the negative values, change method # converting to unsigned int as it is the original data type
+        tinit = tt[0]
+    else:
+        del alltod # must be heavy
+        t_raw = []
+        tod_raw = []
+        for asic in [1, 2]:
+            t_raw.append(a.timeaxis(asic=asic))
+            tod_raw_asic = a.asic(asic).timeline_array()
+            tod_raw.append(tod_raw_asic)
+        tinit = min(np.min(t_raw[0]), np.min(t_raw[1]))
+    vbias = []
+    Rfeedback = []
+    for asic in [1, 2]:
+        Rfeedback.append(a.Rfeedback(asic))
+        vbias_raw = a.timeline_vbias(asic=asic, TES=None)# * 1e-6 # it is originally microV --> should we put it in V?
+        if not raw:
+            vbias.append(np.interp(tt, a.timeaxis(asic=asic), vbias_raw)) # len(tt) points
+        else:
+            vbias.append(vbias_raw) # len(t_raw) points
+
     az = a.azimuth()
     el = a.elevation()
-    t_raw = []
-    tod_raw = []
-    vbias = []
-    for asic in [1, 2]:
-        t_raw.append(a.timeaxis(asic=asic))
-        tod_raw_asic = a.asic(asic).timeline_array()
-        vbias.append(a.timeline_vbias(asic=asic, TES=None))
-        tod_raw.append(tod_raw_asic)
-    tinit = min(np.min(t_raw[0]), np.min(t_raw[1]))
-    # tinit = tt[0]
     tTbath = a.Tbath
     tT1K = [a.timeaxis('1K stage'), a.get_hk("1K stage")] # it is the label used when plotting temperature plots (time, temperature)
     print("tt[0]", tt[0])
@@ -1429,8 +1453,10 @@ def read_data(datadir, remove_t0=True, year_data="2022"):
         tt -= tinit
         thk -= tinit
     del(a)
-    # return tt, alltod, thk, az, el, tinit, vbias, tTbath, tT1K
-    return t_raw, tod_raw, thk, az, el, tinit, vbias, tTbath, tT1K
+    if not raw:
+        return tt, alltod, thk, az, el, tinit, vbias, tTbath, tT1K, Rfeedback
+    else:
+        return t_raw, tod_raw, thk, az, el, tinit, vbias, tTbath, tT1K, Rfeedback
 
 def get_azel_moon(ObsSite, tt, tinit, doplot=True):
     MySite = EarthLocation(lat=ObsSite['lat'], lon=ObsSite['lon'], height=ObsSite['height'])
@@ -1438,14 +1464,15 @@ def get_azel_moon(ObsSite, tt, tinit, doplot=True):
 
     # print("tt in get_azel_moon", np.min(tt), np.max(tt))
 
-    dt0 = datetime.utcfromtimestamp(int((tt + tinit)[0])) # starting time
-    print(dt0)
+    # dt0 = datetime.utcfromtimestamp(int((tt + tinit)[0])) # starting time
+    # print(dt0)
 
-    nbtime = 100
+    nbtimes = 100 # we save on computing by getting only nbtimes Moon positions and then interpolating them
     tt_hours_loc = (tt - tt[0])/3600 # number of hours since starting time
-    delta_time = np.linspace(np.min(tt_hours_loc), np.max(tt_hours_loc), nbtime)*u.hour
+    delta_time = np.linspace(np.min(tt_hours_loc), np.max(tt_hours_loc), nbtimes)*u.hour
 
-    alltimes = Time(dt0) + delta_time
+    # alltimes = Time(dt0) + delta_time
+    alltimes = Time(tinit, scale="utc", format="unix") + delta_time
 
     # print("alltimes in get_azel_moon", np.min(alltimes), np.max(alltimes))
 
@@ -1472,19 +1499,20 @@ def get_azel_moon(ObsSite, tt, tinit, doplot=True):
     return azmoon, elmoon
 
 
-def format_data(az_qubic, ObsSite, speedmin, boresight_angle=0, datadir=None, det_pos=None, tshift=0, year_data="2022", doplot=False, simu=False):
+def format_data(az_qubic, ObsSite, speedmin, boresight_angle=0, datadir=None, det_pos=None, tshift=0, year_data="2022", doplot=False, simu=False, raw=False):
     # wrapper that reads data and correct for tshift before separating scans
 
     # first read data from observation files
-    data_step_one = read_many_files(az_qubic, datadir, year_data)
+    data_step_one = read_many_files(az_qubic, datadir, year_data, raw=raw)
 
     # then correct for tshift and separate scans
-    data = compute_secondary_data(ObsSite, speedmin, data_step_one, det_pos=det_pos, tshift=tshift, boresight_angle=boresight_angle, doplot=doplot, simu=simu)
+    data = compute_secondary_data(ObsSite, speedmin, data_step_one, det_pos=det_pos, tshift=tshift, boresight_angle=boresight_angle, doplot=doplot, simu=simu, raw=raw)
     return data
 
 
-def read_many_files(az_qubic, datadir=None, year_data="2022"):
+def read_many_files(az_qubic, datadir=None, year_data="2022", raw=False):
     # we read data from observation files
+    # if raw, we don't interpolate the data (still not sure if useful) and we read vbias and Rfeedback
 
     ### We flip the numbering of TOD around the diagonal of the quadrant in order to match simulations and data
     FPidentity = pt.make_id_focalplane()
@@ -1504,8 +1532,20 @@ def read_many_files(az_qubic, datadir=None, year_data="2022"):
     QPidx = QPidx[sort_idx_old]
     # QPidx = QPidx_old # if want old
 
-    # tt_full = []
-    # alltod_full = []
+    if not raw:
+        tt_full = []
+        alltod_full = []
+        vbias_full = []
+    else:
+        t_raw_asic1_full = []
+        t_raw_asic2_full = []
+        tod_raw_asic1_full = []
+        tod_raw_asic2_full = []
+        vbias_asic1_full = []
+        vbias_asic2_full = []
+        tTbath_full = []
+        tT1K_full = []
+    Rfeedback_full = []
     Tbath_full = []
     T1K_full = []
     ifile_full = []
@@ -1513,23 +1553,17 @@ def read_many_files(az_qubic, datadir=None, year_data="2022"):
     thk_full = []
     az_full = []
     el_full = []
-    vbias_asic1_full = []
-    vbias_asic2_full = []
-    tTbath_full = []
-    tT1K_full = []
-    t_raw_asic1_full = []
-    t_raw_asic2_full = []
-    tod_raw_asic1_full = []
-    tod_raw_asic2_full = []
 
     for i, diri in enumerate(datadir):
         print("\nreading file", i, diri)
-        vars = read_data(diri, remove_t0=False, year_data=year_data)
+        vars = read_data(diri, remove_t0=False, year_data=year_data, raw=raw)
         if vars is None:
             print("\nSkipping data...")
             continue
-        # tt, alltod, thk, az, el, tinit_, vbias, tTbath_hk, tT1K_hk = vars
-        t_raw, tod_raw, thk, az, el, tinit_, vbias, tTbath_hk, tT1K_hk = vars # test
+        if not raw:
+            tt, alltod, thk, az, el, tinit_, vbias, tTbath_hk, tT1K_hk, Rfeedback = vars
+        else:
+            t_raw, tod_raw, thk, az, el, tinit_, vbias, tTbath_hk, tT1K_hk, Rfeedback = vars
         if len(thk) != len(az) or len(thk) != len(el):
             raise ValueError("thk has shape '{}' while az is '{}' and el '{}'".format(len(thk), len(az), len(el)))
         if len(thk) < 20: # in case something went wring in the acquisition, the file might be very small and unusable
@@ -1543,64 +1577,77 @@ def read_many_files(az_qubic, datadir=None, year_data="2022"):
         else:
             if tinit_ <= tinit:
                 raise ValueError("The initial time {} is smaller than the one from the first file {}. Files might not be sorted well.".format(tinit_, tinit))
-        
-        # Tbath = np.interp(tt + tinit, tTbath_hk[0], tTbath_hk[1])
-        # T1K = np.interp(tt + tinit, tT1K_hk[0], tT1K_hk[1])
-
-        # tt_full.append(tt)
-        # alltod_full.append(alltod)
-        # Tbath_full.append(Tbath)
-        # T1K_full.append(T1K)
-        # ifile_full.append(np.full_like(tt, i, dtype=int))
-        ifile_full.append(np.full_like(thk, i, dtype=int))
+        # ### TEST -- we regularise thk --> doesn't work at all
+        # print("thk regularised (test)")
+        # thk = np.linspace(np.min(thk), np.max(thk), len(thk))
+        if not raw:
+            Tbath = np.interp(tt + tinit, tTbath_hk[0], tTbath_hk[1])
+            T1K = np.interp(tt + tinit, tT1K_hk[0], tT1K_hk[1])
+            tt_full.append(tt)
+            alltod_full.append(alltod)
+            Tbath_full.append(Tbath)
+            T1K_full.append(T1K)
+            ifile_full.append(np.full_like(tt, i, dtype=int))
+            vbias_full.append(vbias)
+        else:
+            ifile_full.append(np.full_like(thk, i, dtype=int))
+            vbias_asic1_full.append(vbias[0])
+            vbias_asic2_full.append(vbias[1])
+            t_raw_asic1_full.append(t_raw[0])
+            t_raw_asic2_full.append(t_raw[1])
+            tod_raw_asic1_full.append(tod_raw[0])
+            tod_raw_asic2_full.append(tod_raw[1])
+            Tbath_full.append(tTbath_hk[0])
+            T1K_full.append(tT1K_hk[0])
+            tTbath_full.append(tTbath_hk[1])
+            tT1K_full.append(tT1K_hk[1])
+            Rfeedback_full.append(Rfeedback)
         thk_full.append(thk)
         az_full.append(az)
         el_full.append(el)
-        vbias_asic1_full.append(vbias[0])
-        vbias_asic2_full.append(vbias[1])
-        Tbath_full.append(tTbath_hk[0])
-        T1K_full.append(tT1K_hk[0])
-        t_raw_asic1_full.append(t_raw[0])
-        t_raw_asic2_full.append(t_raw[1])
-        tod_raw_asic1_full.append(tod_raw[0])
-        tod_raw_asic2_full.append(tod_raw[1])
-        tTbath_full.append(tTbath_hk[1])
-        tT1K_full.append(tT1K_hk[1])
 
-    # tt = np.concatenate(tt_full)
-    # alltod = np.concatenate(alltod_full, axis=1)
+    if not raw:
+        tt = np.concatenate(tt_full)
+        alltod = np.concatenate(alltod_full, axis=1)
+        vbias = np.concatenate(vbias_full, axis=1)
+    else:
+        vbias_asic1 = np.concatenate(vbias_asic1_full)
+        vbias_asic2 = np.concatenate(vbias_asic2_full)
+        t_raw_asic1 = np.concatenate(t_raw_asic1_full)
+        t_raw_asic2 = np.concatenate(t_raw_asic2_full)
+        tod_raw_asic1 = np.concatenate(tod_raw_asic1_full, axis=1)
+        tod_raw_asic2 = np.concatenate(tod_raw_asic2_full, axis=1)
+        tTbath = np.concatenate(tTbath_full)
+        tT1K = np.concatenate(tT1K_full)
+        Rfeedback = np.concatenate(Rfeedback_full, axis=0) # to be thought better, this would mean one Rfeedback per file
     Tbath = np.concatenate(Tbath_full)
     T1K = np.concatenate(T1K_full)
     ifile = np.concatenate(ifile_full)
     thk = np.concatenate(thk_full)
     az = np.concatenate(az_full)
     el = np.concatenate(el_full)
-    vbias_asic1 = np.concatenate(vbias_asic1_full)
-    vbias_asic2 = np.concatenate(vbias_asic2_full)
-    t_raw_asic1 = np.concatenate(t_raw_asic1_full)
-    t_raw_asic2 = np.concatenate(t_raw_asic2_full)
-    tod_raw_asic1 = np.concatenate(tod_raw_asic1_full, axis=1)
-    tod_raw_asic2 = np.concatenate(tod_raw_asic2_full, axis=1)
-    tTbath = np.concatenate(tTbath_full)
-    tT1K = np.concatenate(tT1K_full)
+
 
     # this is the data before correcting for the time shift
-    # data_step_one = [tt, tinit, alltod, QPidx, Tbath, T1K, ifile, thk, az, el] # the data that could be useful later in the analysis
-    data_step_one = [[t_raw_asic1, t_raw_asic2], tinit, [tod_raw_asic1, tod_raw_asic2], QPidx, Tbath, T1K, ifile, thk, az, el, tTbath, tT1K, [vbias_asic1, vbias_asic2]] # the data that could be useful later in the analysis
+    if not raw:
+        data_step_one = [tt, tinit, alltod, QPidx, Tbath, T1K, ifile, thk, az, el, vbias, Rfeedback] # the data that could be useful later in the analysis
+    else:
+        data_step_one = [[t_raw_asic1, t_raw_asic2], tinit, [tod_raw_asic1, tod_raw_asic2], QPidx, Tbath, T1K, ifile, thk, az, el, tTbath, tT1K, [vbias_asic1, vbias_asic2], Rfeedback] # the data that could be useful later in the analysis
 
     return data_step_one
 
 
-def compute_secondary_data(ObsSite, speedmin, data_step_one, det_pos=None, tshift=0, boresight_angle=0, doplot=False, simu=False):
+def compute_secondary_data(ObsSite, speedmin, data_step_one, det_pos=None, tshift=0, boresight_angle=0, doplot=False, simu=False, raw=False):
     # we correct for tshift and then separate data by scan
 
     # the concatenated data from the files of the observation
-    # tt, tinit, alltod, QPidx, Tbath, T1K, ifile, thk, az, el = data_step_one
-    t_raw, tinit, tod_raw, QPidx, Tbath, T1K, ifile_hk, thk, az, el, tTbath, tT1K, vbias = data_step_one
+    if not raw:
+        tt, tinit, alltod, QPidx, Tbath, T1K, ifile, thk, az, el, vbias, Rfeedback = data_step_one
+        tt = tt.copy()
+    else:
+        t_raw, tinit, tod_raw, QPidx, Tbath, T1K, ifile_hk, thk, az, el, tTbath, tT1K, vbias, Rfeedback = data_step_one
+        t_raw = [t_raw_asic.copy() for t_raw_asic in t_raw]
     thk = thk.copy() # we will modify the values in thk otherwise
-    t_raw = [t_raw_asic.copy() for t_raw_asic in t_raw]
-    # tt = tt.copy()
-    
 
     # need to put tt[0] to zero, but be careful of real time
     # tshift seen in plotting back and forth images or with the Earth magnetic field. In the second case, tshift has shape (len(tt),)
@@ -1608,57 +1655,65 @@ def compute_secondary_data(ObsSite, speedmin, data_step_one, det_pos=None, tshif
         tshift_ = np.interp(thk, tt, tshift) # let's use tt because it's the same as tt_ but with tinit (and remove tt_)
     else:
         tshift_ = tshift
-    # tt -= tinit #+ tshift_
-    t_raw = [t_raw_asic - tinit for t_raw_asic in t_raw]
+    if not raw:
+        tt -= tinit #+ tshift_
+    else:
+        t_raw = [t_raw_asic - tinit for t_raw_asic in t_raw]
     thk -= tinit - tshift_ # now correcting the thk instead of tt because we trust more tt
-    print(np.min(thk), np.min(t_raw[0]), np.min(t_raw[1]))
     ### Identify scan types and numbers
-    # _, azt, elt, scantype, _ = identify_scans(thk, az, el, 
-    #                                         tt=tt, doplot=False, 
-    #                                         plotrange=[tt[0], tt[0] + 2000], 
-    #                                         thr_speedmin=speedmin)
-    # ### Azimuth and Elevation of the Moon at the same timestamps from the observing site
-    # azmoon, elmoon = get_azel_moon(ObsSite, tt, tinit, doplot=False)
-    azmoon_hk, elmoon_hk = get_azel_moon(ObsSite, thk, tinit, doplot=False)
-    # ### Corrected azimuth and elevation
-    # newazt, newelt = get_azel_as_zenith(azt, elt, azmoon, elmoon, boresight_angle=boresight_angle, det_pos=det_pos) # change the coordinates at the map creation level from the real posiiton of the Moon first to be able to fit the angular distance and orientation of the shift of each detector on the sky
-    # print("shape scantype", np.shape(scantype))
-    # print("shape newazt", np.shape(newazt))
-    # data = [tt, tinit, alltod, QPidx, azt, elt, newazt, newelt, scantype, Tbath, T1K, ifile, thk, az, el, boresight_angle] # the data that could be useful later in the analysis
+    if not raw:
+        _, azt, elt, scantype, vmedian = identify_scans(thk, az, el, 
+                                                tt=tt, doplot=False, 
+                                                plotrange=[tt[0], tt[0] + 2000], 
+                                                thr_speedmin=speedmin)
+        ### Azimuth and Elevation of the Moon at the same timestamps from the observing site
+        azmoon, elmoon = get_azel_moon(ObsSite, tt, tinit, doplot=False)
+        ### Corrected azimuth and elevation
+        newazt, newelt = get_azel_as_zenith(azt, elt, azmoon, elmoon, boresight_angle=boresight_angle, det_pos=det_pos) # change the coordinates at the map creation level from the real posiiton of the Moon first to be able to fit the angular distance and orientation of the shift of each detector on the sky
+        print(np)
+        print("shape scantype", np.shape(scantype))
+        print("shape newazt", np.shape(newazt))
+        data = [tt, tinit, alltod, QPidx, azt, elt, newazt, newelt, scantype, Tbath, T1K, ifile, thk, az, el, boresight_angle, vbias, Rfeedback, vmedian] # the data that could be useful later in the analysis
+    else:
+        azmoon_hk, elmoon_hk = get_azel_moon(ObsSite, thk, tinit, doplot=False)
     
-    scantype_hk = identify_scans(thk, az, el, 
-                                 tt=None, doplot=False, 
-                                 thr_speedmin=speedmin)
-    
-    print("boresight_angle =", boresight_angle)
-    ### Corrected azimuth and elevation
-    newazt_hk, newelt_hk = get_azel_as_zenith(az, el, azmoon_hk, elmoon_hk, boresight_angle=boresight_angle, det_pos=det_pos) # change the coordinates at the map creation level from the real posiiton of the Moon first to be able to fit the angular distance and orientation of the shift of each detector on the sky
+        scantype_hk, vmedian = identify_scans(thk, az, el, 
+                                    tt=None, doplot=False, 
+                                    thr_speedmin=speedmin)
+        
+        print("boresight_angle =", boresight_angle)
+        ### Corrected azimuth and elevation
+        newazt_hk, newelt_hk = get_azel_as_zenith(az, el, azmoon_hk, elmoon_hk, boresight_angle=boresight_angle, det_pos=det_pos) # change the coordinates at the map creation level from the real posiiton of the Moon first to be able to fit the angular distance and orientation of the shift of each detector on the sky
 
-    scantype = []
-    newazt = []
-    newelt = []
-    ifile = []
-    for i_asic in [0, 1]:
-        ### We propagate these at TOD sampling rate  (this is a "step interpolation": we do not want intermediate values")
-        # scantype_ = interp1d(thk, scantype_hk, kind='previous', fill_value='extrapolate')(t_raw[i_asic])
-        scantype_ = interp1d(thk, scantype_hk, kind='previous', bounds_error=False, fill_value=(scantype_hk[0], scantype_hk[-1]))(t_raw[i_asic])
-        # should also be changed in identify_scans but it works as before scipy 1.9 (I don't see how it is possible)
-        scantype_ = scantype_.astype(int)
-        scantype.append(scantype_)
-        count_them = np.sum(scantype_ == 0) + np.sum(scantype_ <= -1) + np.sum(scantype_ >= 1)
-        if count_them != len(scantype):
-            ValueError('Bad Scan counting at data sampling level - Error')
-        ### Interpolate azimuth and elevation to TOD sampling
-        newazt.append(np.interp(t_raw[i_asic], thk, newazt_hk))
-        newelt.append(np.interp(t_raw[i_asic], thk, newelt_hk))
-        ifile.append(interp1d(thk, ifile_hk, kind='previous', bounds_error=False, fill_value=(ifile_hk[0], ifile_hk[-1]))(t_raw[i_asic]).astype(int))
-    # reduce the number of variables
-    Tbath = np.interp(thk, tTbath, Tbath)
-    T1K = np.interp(thk, tT1K, T1K)
-    
-    # print("shape scantype", np.shape(scantype))
-    # print("shape newazt", np.shape(newazt))
-    data = [t_raw, tinit, tod_raw, QPidx, newazt, newelt, scantype, Tbath, T1K, ifile, thk, az, el, boresight_angle, vbias] # the data that could be useful later in the analysis
+        scantype = []
+        newazt = []
+        newelt = []
+        ifile = []
+        for i_asic in [0, 1]:
+            ### We propagate these at TOD sampling rate  (this is a "step interpolation": we do not want intermediate values")
+            # scantype_ = interp1d(thk, scantype_hk, kind='previous', fill_value='extrapolate')(t_raw[i_asic])
+            scantype_ = interp1d(thk, scantype_hk, kind='previous', bounds_error=False, fill_value=(scantype_hk[0], scantype_hk[-1]))(t_raw[i_asic])
+            # should also be changed in identify_scans but it works as before scipy 1.9 (I don't see how it is possible)
+            scantype_ = scantype_.astype(int)
+            scantype.append(scantype_)
+            count_them = np.sum(scantype_ == 0) + np.sum(scantype_ <= -1) + np.sum(scantype_ >= 1)
+            if count_them != len(scantype):
+                ValueError('Bad Scan counting at data sampling level - Error')
+            ### Interpolate azimuth and elevation to TOD sampling
+            if len(np.shape(newazt_hk)) > 1:
+                newazt.append(np.apply_along_axis(lambda azt: np.interp(t_raw[i_asic], thk, azt), axis=1, arr=newazt_hk))
+                newelt.append(np.apply_along_axis(lambda elt: np.interp(t_raw[i_asic], thk, elt), axis=1, arr=newelt_hk))
+            else:
+                newazt.append(np.interp(t_raw[i_asic], thk, newazt_hk))
+                newelt.append(np.interp(t_raw[i_asic], thk, newelt_hk))
+            ifile.append(interp1d(thk, ifile_hk, kind='previous', bounds_error=False, fill_value=(ifile_hk[0], ifile_hk[-1]))(t_raw[i_asic]).astype(int))
+        # reduce the number of variables
+        Tbath = np.interp(thk, tTbath, Tbath)
+        T1K = np.interp(thk, tT1K, T1K)
+        
+        # print("shape scantype", np.shape(scantype))
+        # print("shape newazt", np.shape(newazt))
+        data = [t_raw, tinit, tod_raw, QPidx, newazt, newelt, scantype, Tbath, T1K, ifile, thk, az, el, boresight_angle, vbias, Rfeedback, vmedian] # the data that could be useful later in the analysis
     if doplot and det_pos is None:
         fig, axs = plt.subplots(1, 2)
         axs[0].set_title("az")
@@ -1674,7 +1729,7 @@ def compute_secondary_data(ObsSite, speedmin, data_step_one, det_pos=None, tshif
     return data
 
 
-def make_coadded_maps(allTESNum, data=None, tshift=None,
+def make_coadded_maps(allTESNum, data=None, tshift=None, raw=False,
                       doplot=True, nside=256, parallel=False, check_back_forth=False,
                       isok_arr=None, det_pos=None, clean_tod=True, ObsName=None,
                       new_method_clean=False, theo_sb=None, more="", window=None):
@@ -1683,8 +1738,11 @@ def make_coadded_maps(allTESNum, data=None, tshift=None,
     if tshift is not None:
         if np.shape(tshift):
             tshift = None
-    # tt, tinit, alltod, _, azt, elt, newazt_, newelt_, scantype, Tbath, T1K, ifile, _, _, _, boresight_angle = data
-    t_raw, tinit, tod_raw, _, newazt_, newelt_, scantype, Tbath, T1K, ifile, thk, _, _, boresight_angle, _ = data
+    if not raw:
+        tt, tinit, alltod, _, azt, elt, newazt_, newelt_, scantype, Tbath, T1K, ifile, _, _, _, boresight_angle, _, _, vmedian = data
+        thk = None
+    else:
+        t_raw, tinit, tod_raw, _, newazt_, newelt_, scantype, Tbath, T1K, ifile, thk, _, _, boresight_angle, _, _, vmedian = data
     if tinit < 1774994400: # before the 01/04/2026 (might not be the best date)
         # the first data points are the telescope going to start position
         nskip = 10000 # not adapted to t_hk, to be changed if test works
@@ -1716,38 +1774,32 @@ def make_coadded_maps(allTESNum, data=None, tshift=None,
                     continue
             TESNum = allTESNum[i]
             iTES = TESNum - 1
-            ndet_per_asic = 128
-            i_asic = iTES // ndet_per_asic
-            iTES_asic = iTES % ndet_per_asic
+            if raw:
+                ndet_per_asic = 128
+                i_asic = iTES // ndet_per_asic
+                iTES_asic = iTES % ndet_per_asic
+            else:
+                iTES_asic = iTES
             print('TES# {}'.format(TESNum), end=" ")
             if ObsDate[:4] == "2022":
                 tod = alltod[iTES, :]
                 # tod = alltod[iTES == QPidx][0] # order of TES not well-implemented before? (use this in 2022 analysis?)
             else:
-                # tod = alltod[iTES, :]
-                tod = tod_raw[i_asic][iTES_asic, :]
-                tt = t_raw[i_asic]
-                newazt_asic = newazt_[i_asic]
-                newelt_asic = newelt_[i_asic]
-                ifile_asic = ifile[i_asic]
-                scantype_asic = scantype[i_asic]
-            # if det_pos is not None:
-            #     if len(np.shape(newazt_)) == 1:
-            #         newazt = newazt_
-            #         newelt = newelt_
-            #     elif np.shape(newazt_)[0] == 1:
-            #         newazt = newazt_[0]
-            #         newelt = newelt_[0]
-            #         # det_pos_i = det_pos
-            #     else:
-            #         newazt = newazt_[iTES]
-            #         newelt = newelt_[iTES]
-            #         # det_pos_i = det_pos[iTES]
-            # else:
-            #     newazt = newazt_
-            #     newelt = newelt_
+                if raw:
+                    tt = t_raw[i_asic]
+                    tod = tod_raw[i_asic][iTES_asic, :]
+                    newazt_asic = newazt_[i_asic]
+                    newelt_asic = newelt_[i_asic]
+                    ifile_asic = ifile[i_asic]
+                    scantype_asic = scantype[i_asic]
+                else:
+                    tod = alltod[iTES, :]
+                    newazt_asic = newazt_ # no differenciation between asics
+                    newelt_asic = newelt_ # we might want to change these cases here
+                    ifile_asic = ifile    # in order to simplify the code
+                    scantype_asic = scantype
             if det_pos is not None:
-                if len(np.shape(newazt_)) == 1:
+                if len(np.shape(newazt_asic)) == 1:
                     newazt = newazt_asic
                     newelt = newelt_asic
                 elif np.shape(newazt_asic)[0] == 1:
@@ -1769,7 +1821,7 @@ def make_coadded_maps(allTESNum, data=None, tshift=None,
             #                                                  ObsName=ObsName, new_method_clean=new_method_clean, tshift=tshift,
             #                                                  theo_sb=theo_sb, more=more, window=window,
             #                                                  boresight_angle=boresight_angle)
-            allmaps[i,:], mapscounts = make_coadded_maps_TES(tt, tod, scantype_asic, newazt, newelt, ifile_asic, thk=thk,
+            allmaps[i,:], mapscounts = make_coadded_maps_TES(tt, tod, scantype_asic, newazt, newelt, vmedian, ifile_asic, thk=thk,
                                                              Tbath=Tbath, T1K=T1K, TES_number=TESNum, nside=nside,
                                                              doplot=doplot, check_back_forth=check_back_forth, clean_tod=clean_tod,
                                                              ObsName=ObsName, new_method_clean=new_method_clean, tshift=tshift,
@@ -1791,7 +1843,7 @@ def make_coadded_maps(allTESNum, data=None, tshift=None,
                 # tod = alltod[iTES == QPidx][0] # order of TES not well-implemented before? (use this in 2022 analysis?)
             else:
                 tod = alltod[iTES, :]
-            map_result, mapscounts = make_coadded_maps_TES(tt, tod, scantype, newazt, newelt, ifile,
+            map_result, mapscounts = make_coadded_maps_TES(tt, tod, scantype, newazt, newelt, vmedian, ifile,
                                                            TES_number=TESNum, nside=nside, doplot=doplot, tshift=tshift,
                                                            clean_tod=clean_tod, ObsName=ObsName, new_method_clean=new_method_clean,
                                                            theo_sb=theo_sb, more=more)        
@@ -1946,7 +1998,8 @@ def identify_scans(thk, az, el, tt=None, median_size=101, thr_speedmin=0.1, dopl
         ### Some plotting (a lot), moved to other file not to take too much space here
         pmp.plots_identify_scans(thk, plotrange, az, medaz_dt, c0, cpos, cneg, dead_time, el, scantype_hk)
 
-    vmean = 0.5 * (np.abs(np.mean(medaz_dt[cpos])) +  np.abs(np.mean(medaz_dt[cneg])))
+    vmedian = 0.5 * (np.abs(np.mean(medaz_dt[cpos])) +  np.abs(np.mean(medaz_dt[cneg])))
+    print("Median scan velocity is {} deg/s".format(vmedian))
     if tt is not None:
         ### We propagate these at TOD sampling rate  (this is a "step interpolation": we do not want intermediate values")
         scantype = interp1d(thk, scantype_hk, kind='previous', fill_value='extrapolate')(tt)
@@ -1958,10 +2011,10 @@ def identify_scans(thk, az, el, tt=None, median_size=101, thr_speedmin=0.1, dopl
         azt = np.interp(tt, thk, az)
         elt = np.interp(tt, thk, el)
         ### Return evereything
-        return scantype_hk, azt, elt, scantype, vmean
+        return scantype_hk, azt, elt, scantype, vmedian
     else:
         ### Return scantype at HK sampling only
-        return scantype_hk
+        return scantype_hk, vmedian
     
 ### DBSCAN
 from sklearn.cluster import DBSCAN
@@ -2234,7 +2287,7 @@ def get_azel_as_zenith(azt, elt, azt_source, elt_source, boresight_angle=0, det_
         
         az_zen = np.expand_dims(az_zen, 1)
         el_zen = np.expand_dims(el_zen, 1)
-        # final shape in cartesian coord should be (3, ndets, ntimes) otherwise it crashed (probably linked to how arrays are stored in memory)
+        # final shape in cartesian coord should be (3, ndets, ntimes) otherwise it crashes (probably linked to how arrays are stored in memory)
         # below, the deltas are computed from the distance to zenith (90 - el_zen) and the direction (az_zen - 90)
         delta_az = (90 - el_zen) * np.cos(np.radians(az_zen - 90)) / np.cos(np.radians(np.expand_dims(elt_source, 0)))
         delta_el = (90 - el_zen) * np.sin(np.radians(az_zen - 90))
@@ -2243,7 +2296,7 @@ def get_azel_as_zenith(azt, elt, azt_source, elt_source, boresight_angle=0, det_
         # - one to get the Moon at zenith for the detector
         # this method might be the best, since the detector position is fitted on Moon at zenith 
         # and it might be more accurate instead of converting to az, el (?)
-        # actually probably not, the azimuth conversion has to be done just for the elevation of the source (which is known)
+        # actually maybe not, the azimuth conversion has to be done just for the elevation of the source (?) (which is known)
         # and the elevation conversion is absolute
         azt_source = np.expand_dims(azt_source, 0) + delta_az
         elt_source = np.expand_dims(elt_source, 0) + delta_el
@@ -2669,6 +2722,7 @@ def do_aperture_photometry_advanced(map_in, theo_sb, rot, reso, const_el=False):
     return sky_emission, sky_emission_error
 
 def bin_data_by_scan(xdata, ydata, scantype): # scantype is positive, negative or null
+    # bin by scantype
     bin_id = np.zeros(len(scantype))
     bin_id_i = -1
     scan_sorted = []
@@ -2679,7 +2733,7 @@ def bin_data_by_scan(xdata, ydata, scantype): # scantype is positive, negative o
             bin_id_i += 1
             previous = scantype[i]
             current_scan.append(bin_id_i)
-            if scantype[i] == 0:
+            if scantype[i] == 0: # the idea is to link the zero to the next scan
                 scan_sorted.append(current_scan)
                 current_scan = []
                 current_scan.append(bin_id_i)
@@ -2797,7 +2851,7 @@ def check_tshift_live(ObsName, data_TOD_notshift, stacked_tod, tod_comp=None, do
     can be used.
     """
     # data_TOD_notshift is the data read without tshift correction
-    tt, _, _, _, azt, _, _, _, _, _, _, ifile, _, _, _, _ = data_TOD_notshift
+    tt, _, _, _, azt, _, _, _, _, _, _, ifile, _, _, _, _, _, _, _ = data_TOD_notshift
     tod = stacked_tod
 
     highcut = 4/110 # Hz

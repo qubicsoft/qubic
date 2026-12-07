@@ -33,10 +33,19 @@ def get_TOD(d, qsmoon, sky_nu):
         print("nu i", int(a_i.instrument.filter.nu/1e9))
         t0 = time.time()
         TOD_i, _ = a_i.get_observation(sky_nu[ind_a, :], noiseless=d['noiseless'], convolution=True)
+        # TOD_i = a_i.get_observation(sky_nu[ind_a, :], noiseless=d['noiseless'], convolution=False)
         if ind_a == 0:
             TOD = TOD_i.copy()
         else:
             TOD += TOD_i
+        
+        plt.figure()
+        plt.scatter(a_i.instrument.detector.center.T[0], a_i.instrument.detector.center.T[1], c=TOD[:, 0], marker='s')
+        plt.colorbar()
+        plt.title('TOD')
+        plt.show()
+        azet
+
         t1 = time.time()
         print("One loop get_observation took {} s".format(t1 - t0))
         # TOD_nsub.append(TOD_i)
@@ -131,7 +140,6 @@ def create_moon_tod(d, azt, elt, tt, Obs_Site):
     qsmoon = Qsamplings.QubicSampling(azimuth=newaz, elevation=newel, time=tt, # time since date_obs
                     date_obs=date_obs, longitude=longitude, latitude=latitude,
                     pitch=0) # put pitch (should be called boresight) to zero to test (might be close to 5 deg in real data?)
-
     ### Now we know the equatorial/Galactic location of the moon in this referential attached to the Moon. We can create an image of the moon there
     nside = d["nside"]
 
@@ -155,12 +163,15 @@ def create_moon_tod(d, azt, elt, tt, Obs_Site):
     
     # print(np.shape(nus_edge))
     # print(np.shape(nus))
+
+    ### We create the map of the Moon in Kelvin (absolute temperature)
     sky_nu_K = np.zeros((len(nus), 12*nside**2))
     pixel_power_nu = np.zeros(len(nus))
     for i_interval in range(len(nus)):
         nu_interval = np.array([nus_edge[i_interval], nus_edge[i_interval + 1]]) * 1e9 # We want the sky map for this band in Hz
         moon_model = pmf.moon_model_burgdorf(nu_interval, nside, moon_pos=uvmoon, moon_angrad=moon_angsize/2, moon_phase_angle=moon_phase_angle, dist_MS=dist_MS, nu_resol=None)
         sky_nu_K[i_interval], pixel_power_nu[i_interval] = moon_model.get_moon_map_K()
+
     # plt.figure()
     # hp.mollview(map_in, sub=(2, 2, 1))
     # hp.gnomview(map_in, rot=[lmoon_av, bmoon_av], reso=10, sub=(2, 2, 2))
@@ -187,8 +198,17 @@ def create_moon_tod(d, azt, elt, tt, Obs_Site):
     #     hp.mollview(sky_nu_K[i_nu])
     #     plt.show()
     # eratz
+    
+    # sky_nu_K = np.ones((len(nus), 12*nside**2)) * 2.7
+
     print("len sky_nu", len(sky_nu_K))
     TOD = get_TOD(d, qsmoon, sky_nu_K)
+    print("len(TOD)", len(TOD[0]))
+    plt.figure()
+    plt.plot(TOD)
+    plt.show()
+
+    print(np.max(np.abs(TOD)))
+    aztrqe
 
     return TOD, pixel_power_nu
-    

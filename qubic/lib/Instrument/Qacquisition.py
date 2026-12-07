@@ -399,6 +399,8 @@ class QubicAcquisition(Acquisition):
         """
         distribution = self.get_distribution_operator()
         temp = self.get_unit_conversion_operator()
+        print("temp(2.7)", temp(2.7))
+        print("temp(200)", temp(200))
         aperture = self.get_aperture_integration_operator()
         filter = self.get_filter_operator()
         projection = self.get_projection_operator()
@@ -425,6 +427,7 @@ class QubicAcquisition(Acquisition):
                 ]
             )
 
+        ### In order to use absolute temperature sky maps
         trans_atm_ = asoperator(trans_atm) # we need it to assign a transpose to H
         trans_atm_.set_rule('T', lambda s: 1/trans_atm)
 
@@ -452,6 +455,7 @@ class QubicAcquisition(Acquisition):
         # this is needed for the case d["absolute"] is True, that is when the temperature is
         # the absolute temperature in K instead of the delta temperature with 2.7 K in microK
         H.set_rule('T', lambda s: CompositionOperator([m.T for m in ms[::-1]]))
+        
         if self.scene == "QU":
             H = self.get_subtract_grid_operator()(H)
         return H

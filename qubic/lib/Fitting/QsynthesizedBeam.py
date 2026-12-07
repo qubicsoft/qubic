@@ -41,19 +41,10 @@ def show_lines(maps, nums, min=None, max=None):
     plt.tight_layout()
 
 
-<<<<<<< HEAD
-def get_flatmap(TESNum, directory, azmin=None, azmax=None, elmin=None, elmax=None, remove=None,
-                fitted_directory=None):
-    themap = np.array(FitsArray(directory + '/Flat/imgflat_TESNum_{}.fits'.format(TESNum)))
-    # print(np.shape(themap))
-    az = np.array(FitsArray(directory + '/Flat/azimuth.fits'.format(TESNum)))
-    el = np.array(FitsArray(directory + '/Flat/elevation.fits'.format(TESNum)))
-=======
 def get_flatmap(TESNum, directory, azmin=None, azmax=None, elmin=None, elmax=None, remove=None, fitted_directory=None):
     themap = np.array(FitsArray(directory + "/Flat/imgflat_TESNum_{}.fits".format(TESNum)))
     az = np.array(FitsArray(directory + "/Flat/azimuth.fits"))
     el = np.array(FitsArray(directory + "/Flat/elevation.fits"))
->>>>>>> origin/master
     if azmin is None:
         azmin = np.min(az)
     if azmax is None:
@@ -649,12 +640,7 @@ class SbModelIndepPeaks:
         newxxyy[0, :] += xc + dx
         newxxyy[1, :] += yc + dy
         if ~(np.product(np.isfinite(newxxyy)).astype(bool)):
-<<<<<<< HEAD
-            print("Failed fit.")
-            stop
-=======
             raise ValueError("Invalid value encountered in newxxyy.")
->>>>>>> origin/master
 
         ### Peak amplitudes and resulting map #######################
         # themap = np.zeros(np.shape(x2d))
@@ -769,18 +755,6 @@ def fit_sb(
     x = [az2d, el2d]
     mm, ss = ft.meancut(flatmap, 3)
     if verbose:
-<<<<<<< HEAD
-        print('Running Minuit with model: {}'.format(model.name), flush=True)
-        model.print_start()
-    # mychi2 = ft.MyChi2_nocov(x, np.ravel(flatmap), np.zeros_like(np.ravel(flatmap)) + ss, model)
-    mychi2 = ft.MyChi2_nocov(x, np.ravel(flatmap), model)
-    # fit = ft.do_minuit(x, np.ravel(flatmap), np.zeros_like(np.ravel(flatmap)) + ss, parsinit,
-    #                    functname=model, chi2=mychi2, rangepars=ranges, fixpars=fixpars,
-    #                    force_chi2_ndf=False, verbose=False, nohesse=True, precision=precision)
-    fit = ft.do_minuit(x, np.ravel(flatmap), np.zeros_like(np.ravel(flatmap)) + ss, myparsinit,
-                       functname=model, chi2=mychi2, rangepars=ranges, fixpars=fixpars,
-                       force_chi2_ndf=False, verbose=False, nohesse=True, precision=precision)
-=======
         print("Running Minuit with model: {}".format(model.name))
         model.print_start()
     mychi2 = ft.MyChi2_nocov(x, np.ravel(flatmap), np.zeros_like(np.ravel(flatmap)) + ss, model)
@@ -798,7 +772,6 @@ def fit_sb(
         nohesse=True,
         precision=precision,
     )
->>>>>>> origin/master
     fitpars = fit[1]
     fiterrs = fit[2]
 

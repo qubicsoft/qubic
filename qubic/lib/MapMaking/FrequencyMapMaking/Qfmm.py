@@ -1038,11 +1038,16 @@ class PipelineEnd2End:
                 print("==============================================\n")
                 DlBB_noise = self.spectrum.run(maps=self.spectrum.dictionary["maps_noise"])
 
+                ### Analytic (Knox formula) 1-sigma error bars -- used for plotting instead of
+                ### DlBB_noise, which is a single noisy realization, not a statistical error.
+                DlBB_err = self.spectrum.knox_errors(DlBB_maps)
+
                 dict_solution = {
                     "nus": self.spectrum.dictionary["nus"].round(0),
                     "ell": self.spectrum.ell,
                     "Dls": DlBB_maps,
                     "Nls": DlBB_noise,
+                    "Dl_err": DlBB_err,
                     "parameters": self.params,
                     "delta_ell": self.params["Spectrum"]["dl"],
                     "fsky": self.spectrum.namaster.fsky,
@@ -1061,7 +1066,7 @@ class PipelineEnd2End:
                         nus=self.spectrum.dictionary["nus"].round(0)[:N],
                         ell=self.spectrum.ell,
                         Dl=DlBB_maps[:N, :N],
-                        Dl_err=DlBB_noise[:N, :N],
+                        Dl_err=DlBB_err[:N, :N],
                         ymodel=None,
                         nrec=N,
                         figsize=(25, 25),
@@ -1076,7 +1081,7 @@ class PipelineEnd2End:
                         nus=self.spectrum.dictionary["nus"].round(0)[N:],
                         ell=self.spectrum.ell,
                         Dl=DlBB_maps[N:, N:],
-                        Dl_err=DlBB_noise[N:, N:],
+                        Dl_err=DlBB_err[N:, N:],
                         ymodel=None,
                         nrec=0,
                         title=" (Planck only)",
@@ -1090,7 +1095,7 @@ class PipelineEnd2End:
                         nus=self.spectrum.dictionary["nus"].round(0),
                         ell=self.spectrum.ell,
                         Dl=DlBB_maps,
-                        Dl_err=DlBB_noise,
+                        Dl_err=DlBB_err,
                         ymodel=None,
                         nrec=N,
                         title=" (QUBIC + Planck)",

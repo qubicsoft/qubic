@@ -131,6 +131,7 @@ def plot_cross_spectrum(
     Dl2=None,
     Dl2_err=None,
     label_model="CMB + Dust",
+    label_err=r"$\mathcal{D}_{\ell}^{\nu_1 \times \nu_2} \pm 1\sigma_{\rm Knox}$",
     nbins=None,
     nrec=2,
     mode="Dl",
@@ -349,7 +350,7 @@ def plot_cross_spectrum(
                         j,
                         color_main="darkblue",
                         color_second="orange",
-                        label_main=r"$\mathcal{D}_{\ell}^{\nu_1 \times \nu_2} - \mathcal{N}_{\ell}^{\nu_1 \times \nu_2}$",
+                        label_main=label_err,
                         label_second=r"$\mathcal{D}_{\ell}^{\nu_1 \times \nu_2}$",
                     )
                 else:
@@ -372,7 +373,7 @@ def plot_cross_spectrum(
                         j,
                         color_main="blue",
                         color_second="orange",
-                        label_main=r"$\mathcal{D}_{\ell}^{\nu_1 \times \nu_2} - \mathcal{N}_{\ell}^{\nu_1 \times \nu_2}$",
+                        label_main=label_err,
                         label_second=r"$\mathcal{D}_{\ell}^{\nu_1 \times \nu_2}$",
                     )
                 else:

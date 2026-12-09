@@ -851,11 +851,16 @@ class PipelineEnd2End:
             print("===============================================\n")
             DlBB_noise = self.spectrum.run(maps=self.spectrum.dictionary["maps_noise"])
 
+            ### Analytic (Knox formula) 1-sigma error bars -- used for plotting instead of
+            ### DlBB_noise, which is a single noisy realization, not a statistical error.
+            DlBB_err = self.spectrum.knox_errors(DlBB_maps)
+
             dict_solution = {
                 "comp": self.spectrum.dictionary["comps_name"],
                 "ell": self.spectrum.ell,
                 "Dls": DlBB_maps,
                 "Nls": DlBB_noise,
+                "Dl_err": DlBB_err,
                 "parameters": self.params,
                 "delta_ell": self.params["Spectrum"]["dl"],
                 "fsky": self.spectrum.dictionary["fsky"],
@@ -875,7 +880,7 @@ class PipelineEnd2End:
                     nus=self.spectrum.dictionary["comps_name"],
                     ell=self.spectrum.ell,
                     Dl=DlBB_maps,
-                    Dl_err=DlBB_noise,
+                    Dl_err=DlBB_err,
                     ymodel=None,
                     nrec=N,
                     figsize=(30, 30),

@@ -43,6 +43,24 @@ class Spectra:
         BB = self.namaster.get_spectra(map=map, map2=map2, verbose=False, beam_correction=np.rad2deg(fwhm))[1][:, 2]
         return BB
 
+    def knox_errors(self, Dl):
+        """Analytic Knox-formula 1-sigma error bars for every pair in a (nmaps, nmaps, nbins)
+        Dl tensor, using the measured spectrum itself as the fiducial Cl (standard practical
+        approximation). Cheap: reuses the already-computed fsky/binning, no extra NaMaster calls.
+        """
+        nmaps = Dl.shape[0]
+        err = np.zeros_like(Dl)
+        for irec in range(nmaps):
+            for jrec in range(irec, nmaps):
+                ### The fiducial power going into the Knox formula must be non-negative (it
+                ### stands for a total signal+noise power); a measured Dl can dip negative from
+                ### pure noise scatter around a small/zero true value, which would otherwise
+                ### silently produce a negative "error bar".
+                err[irec, jrec] = self.namaster.knox_errors(np.abs(Dl[irec, jrec]))
+                if irec != jrec:
+                    err[jrec, irec] = err[irec, jrec]
+        return err
+
     def run(self, maps):
         nmaps = self.maps.shape[0]
 

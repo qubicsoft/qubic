@@ -398,15 +398,13 @@ class QubicAcquisition(Acquisition):
         linear if the scene temperature is differential (absolute=False).
         """
         distribution = self.get_distribution_operator()
-        temp = self.get_unit_conversion_operator()
-        print("temp(2.7)", temp(2.7))
-        print("temp(200)", temp(200))
-        aperture = self.get_aperture_integration_operator()
-        filter = self.get_filter_operator()
-        projection = self.get_projection_operator()
+        temp = self.get_unit_conversion_operator() # K or uK --> W / m^2 / Hz / pixel
+        aperture = self.get_aperture_integration_operator() # W / m^2 / Hz --> W / Hz # is it still / pixel ?
+        filter = self.get_filter_operator() # W / Hz --> W
+        projection = self.get_projection_operator() # W --> W / sr
         hwp = self.get_hwp_operator()
         polarizer = self.get_polarizer_operator()
-        integ = self.get_detector_integration_operator()
+        integ = self.get_detector_integration_operator() # W / sr --> W
         trans_inst = self.instrument.get_transmission_operator()
         trans_atm = self.scene.atmosphere.transmission
         response = self.get_detector_response_operator()
@@ -523,40 +521,41 @@ class QubicAcquisition(Acquisition):
         partitionin = 2 * (len(self.instrument) // 2,)
         return BlockRowOperator([I, -I], axisin=0, partitionin=partitionin)  # ?
 
-    def get_observation(self, map, convolution=True, noiseless=False):
-         """
-         tod = map2tod(acquisition, map)
-         tod, convolved_map = map2tod(acquisition, map, convolution=True)
-         Parameters
-         ----------
-         map : I, QU or IQU maps
-             Temperature, QU or IQU maps of shapes npix, (npix, 2), (npix, 3)
-             with npix = 12 * nside**2
-         noiseless : boolean, optional
-             If True, no noise is added to the observation.
-         convolution : boolean, optional
-             Set to True to convolve the input map by a gaussian and return it.
-         Returns
-         -------
-         tod : array
-             The Time-Ordered-Data of shape (ndetectors, ntimes).
-         convolved_map : array, optional
-             The convolved map, if the convolution keyword is set.
-         """
-         if convolution:
-             convolution = self.get_convolution_peak_operator()
-             map = convolution(map)
+    def get_observation(self, map_, convolution=True, noiseless=False):
+        """
+        tod = map2tod(acquisition, map_)
+        tod, convolved_map = map2tod(acquisition, map_, convolution=True)
+        Parameters
+        ----------
+        map_ : I, QU or IQU maps
+            Temperature, QU or IQU maps of shapes npix, (npix, 2), (npix, 3)
+            with npix = 12 * nside**2
+        noiseless : boolean, optional
+            If True, no noise is added to the observation.
+        convolution : boolean, optional
+            Set to True to convolve the input map by a gaussian and return it.
+        Returns
+        -------
+        tod : array
+            The Time-Ordered-Data of shape (ndetectors, ntimes).
+        convolved_map : array, optional
+            The convolved map, if the convolution keyword is set.
+        """
+        if convolution:
+            convolution = self.get_convolution_peak_operator()
+            print("convolution.fwhm", convolution.fwhm)
+            map_ = convolution(map_)
 
-         H = self.get_operator()
-         tod = H(map)
+        H = self.get_operator()
+        tod = H(map_)
 
-         if not noiseless:
-             tod += self.get_noise(det_noise=True, photon_noise=False)
+        if not noiseless:
+            tod += self.get_noise(det_noise=True, photon_noise=False)
 
-         if convolution:
-             return tod, map
+        if convolution:
+            return tod, map_
 
-         return tod
+        return tod
 
     def get_preconditioner(self, cov):
         if cov is not None:
@@ -659,6 +658,12 @@ class QubicMultiAcquisitions:
         ### Multi-frequency instrument
         self.multiinstrument = QubicMultibandInstrument(self.dict)
 
+        # ### TEST
+        # for i in range(len(self.multiinstrument)):
+        #     print(self.multiinstrument[i])
+        # ### FIN TEST
+        # aet
+
         if sampling is None:
             self.sampling = get_pointing(self.dict)
         else:
@@ -691,6 +696,7 @@ class QubicMultiAcquisitions:
         self.allfwhm = np.zeros(len(self.multiinstrument))
         for i in range(len(self.multiinstrument)):
             self.allfwhm[i] = self.subacqs[i].get_convolution_peak_operator().fwhm
+        print("\nallfwhm", self.allfwhm)
 
         ### Compute the pointing matrix if not already done
         if H is None:

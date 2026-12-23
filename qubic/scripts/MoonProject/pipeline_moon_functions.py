@@ -72,6 +72,16 @@ LaPuna_QUBIC = {'lat':-24.186583*u.deg,
                 'height':4869*u.m,
                 'UTC_Offset':-3*u.hour}
 
+
+# probably calibrated on TES 96, might not work for every TES
+dict_already_computed_tshifts = {                         "2026-07-23_rise": -0.63,
+                                 "2026-07-24_set": -0.65, "2026-07-24_rise": -0.63,
+                                 "2026-07-25_set": -0.7,  "2026-07-25_rise": -0.6,
+                                 "2026-07-26_set": -0.52, "2026-07-26_rise": -0.7,
+                                 "2026-07-27_set": -0.65, "2026-07-27_rise": -0.85,
+                                 "2026-07-28_set": -0.75, 
+                                 "2026-11-17_set": -0.87}
+
 #########################
 # import matplotlib.style as style
 # style.use("/Users/huchet/Documents/phd_code/matplotlib_styles/ah_basic_style.mplstyle")
@@ -468,7 +478,7 @@ xlim = [10540, 10640]
 def make_coadded_maps_TES(tt, tod, scantype, newazt, newelt, scan_speed, ifile, thk=None, Tbath=None, T1K=None, TES_number="", nside=256, doplot=True,
                           check_back_forth=False, also_tod=False, clean_tod=True, tshift=None,
                           ObsName=None, new_method_clean=False, theo_sb=None, more="", simu=False, window=None,
-                          boresight_angle=None):
+                          boresight_angle=None, Rfeedback=None, Vbias=None):
 
     # What worked best so far:
     # - filter raw TOD (bandpass, to get rid of large and small scales)
@@ -519,7 +529,7 @@ def make_coadded_maps_TES(tt, tod, scantype, newazt, newelt, scan_speed, ifile, 
         reso = ang_size*60/xsize # arcmin/pix
         # print(reso)
 
-    if new_method_clean:
+    if new_method_clean and clean_tod:
         rho = 1
         dist_min_order1 = 2 #2 is not enough for order 0 # deg
         dist_min_order0 = 3
@@ -718,11 +728,31 @@ def make_coadded_maps_TES(tt, tod, scantype, newazt, newelt, scan_speed, ifile, 
     center = [0, 90] # zenith
     mapsb, mapcount = healpix_map(newazt[mask_map], newelt[mask_map], final_tod[mask_map], nside=nside)
 
+    if Rfeedback is not None and Vbias is not None and False:
+        plt.figure()
+        plt.title("{}, TES {}".format(ObsName, TES_number))
+        plt.plot(tt, final_tod)
+        plt.xlabel("time [s]")
+        plt.ylabel("TOD [ADU]")
+        plt.tight_layout()
+        plt.savefig("figures/{}_TES{}_filtTOD_ADU.png".format(ObsName, TES_number))
+        plt.show()
+    
+        final_tod_W = ADU2P(final_tod, Vbias, Rfeedback, offset=None, flip=False)
+        plt.figure()
+        plt.title("{}, TES {}".format(ObsName, TES_number))
+        plt.plot(tt, final_tod_W)
+        plt.xlabel("time [s]")
+        plt.ylabel("TOD [W]")
+        plt.tight_layout()
+        plt.savefig("figures/{}_TES{}_filtTOD_W.png".format(ObsName, TES_number))
+        plt.show()
 
     # if clean_tod:
     # min_plot = -5e3
     # max_plot = 1.2e4
     max_plot = max(np.abs(np.min(mapsb[mapsb != hp.UNSEEN])), np.abs(np.max(mapsb[mapsb != hp.UNSEEN]))) #1e5
+    # max_plot = 5e4
     min_plot = -max_plot
     # else:
     #     # min_plot = np.min(mapsb[mapsb != hp.UNSEEN])
@@ -954,6 +984,7 @@ def my_filt(mytod, t_back_forth=None): # utiliser cette fonction ?
     fs = 157.36 # Hz # could be computed directly on TOD
     if t_back_forth is None:
         t_back_forth = 107.5
+    # best would be take the scanning speed here and filter anything varying on larger scales than XX deg (20 deg for example)
     lowcut = 4/t_back_forth # 4/107.5, i.e. half a forth (or back) scan
     # highcut = 2/107.5*100/2 # 2/107.5*100/4, i.e. approx. 4 % of a forth (or back) scan --> passer à 2% parce que 4% est trop proche de la taille de la Lune (2/107.5*100/6 makes the Moon round but it's fine-tuned for it...)
     # filt_tod = butter_bandpass_filter(mytod, lowcut=lowcut, highcut=highcut, fs=fs, order=2) # Hz
@@ -1015,7 +1046,7 @@ class gaussfitgnomproj:
         # in order to have positions other than the centres of pixels
         self.interpolator = RegularGridInterpolator((np.arange(len(j_azt)), np.arange(len(i_elt))), self.pix_pos_proj, method='linear')
 
-    def __call__(self, ij, amp, ic, jc, sig): # for curve_fit this time, not minuit
+    def __call__(self, ij, amp, ic, jc, sig, offset): # for curve_fit this time, not minuit
         # amp, ic, jc, sig = pars # here the position is given in pixels and later converted to azel
         if np.isnan(ic) or np.isnan(jc): # for some reason, maybe when we fall outise of the image, ic or jc can be NaNs
             shape_pix_pos = np.shape(self.pix_pos_proj)
@@ -1027,11 +1058,11 @@ class gaussfitgnomproj:
         centre_pos = self.interpolator((ic, jc))
         dist_deg = np.abs(np.degrees(dist_angle(self.pix_pos_patch, centre_pos)))
         mygauss = amp * np.exp(-0.5*dist_deg**2/sig**2)
+        mygauss += offset # we add a constant value to all pixels, to fit possible offset
         full_map = np.zeros(12*self.nside**2)
         full_map[self.useful_pix] = mygauss
         proj_map = hp.gnomview(full_map, rot=self.rot, reso=self.reso, xsize=self.xs, return_projected_map=True, no_plot=True).data
         return np.ravel(proj_map * (1 - self.mask))
-    
 class gaussfitgnomproj_:
     def __init__(self, i_elt, j_azt, nside, rot, reso, xs, pointing_az, pointing_el, mask=None):
         self.nside = nside
@@ -1062,7 +1093,7 @@ class gaussfitgnomproj_:
         self.pointing_el = pointing_el[useful_pointings]
         self.vec_pointings = hp.ang2vec(self.pointing_az, self.pointing_el, lonlat=True)
         
-    def __call__(self, ij, amp, ic, jc, sig): # for curve_fit this time, not minuit
+    def __call__(self, ij, amp, ic, jc, sig, offset): # for curve_fit this time, not minuit
         # amp, ic, jc, sig = pars # here the position is given in pixels and later converted to azel
         if np.isnan(ic) or np.isnan(jc): # for some reason, maybe when we fall outise of the image, ic or jc can be NaNs
             shape_pix_pos = np.shape(self.pix_pos_proj)
@@ -1074,16 +1105,57 @@ class gaussfitgnomproj_:
         # we compute the dist for each pointing
         dist_deg = np.abs(np.degrees(dist_angle(self.vec_pointings, centre_pos)))
         mygauss = amp * np.exp(-0.5*dist_deg**2/sig**2)
+        mygauss += offset # we add a constant value to all pixels, to fit possible offset
         full_map, _ = healpix_map(self.pointing_az, self.pointing_el, mygauss, nside=self.nside, unseen_val=0)
         proj_map = hp.gnomview(full_map, rot=self.rot, reso=self.reso, xsize=self.xs, return_projected_map=True, no_plot=True).data
-
-        # plt.figure()
-        # plt.imshow(proj_map)
-        # plt.show()
         return np.ravel(proj_map * (1 - self.mask))
+    
+class tophatfitgnomproj: # fit a top-hat, not a gaussian
+    def __init__(self, i_elt, j_azt, nside, rot, reso, xs, mask=None):
+        self.nside = nside
+        self.nside_high = 16 * nside # because the top-hat will be defined in these pixels in order to gain precision
+        self.rot = rot
+        self.reso = reso
+        self.xs = xs
+        if mask is None:
+            self.mask = np.zeros_like(i_elt)
+        else:
+            self.mask = mask
+        # the program is slightly faster when using only a patch of the sky
+        vec_centre = hp.ang2vec(self.rot[0], self.rot[1], lonlat=True)
+        radius = 15 # radius of patch we take into account for fit in degrees --> needs to be larger than the distance allowed in the fit + the delta telescope-detector los 
+        # --> this could be improved by putting vec_centre at the position expected for each detector, so that the patch just needs to have a margin for the fit (~5 deg?)
+        # but this improvement is only possible after doing one loop of fitting (so we can know where to expect each detector los)
+        self.useful_pix = hp.query_disc(self.nside_high, vec_centre, np.radians(radius))
+        # self.useful_pix = np.arange(12*nside**2)
+        self.pix_pos_patch = hp.pix2vec(self.nside_high, self.useful_pix) # here we save the coordinates of each pixel of the patch before proj
+        # self.pix_pos_patch = np.swapaxes(self.pix_pos_patch, axis1=0, axis2=-1)
+        self.pix_pos_patch = np.moveaxis(self.pix_pos_patch, source=[0, 1], destination=[1, 0])
+        self.pix_pos_proj = spherical2cartesian(1, j_azt, i_elt, coord="horizontal", axis="last") # here we save the coordinates of each pixel of the map after proj
+        # in order to have positions other than the centres of pixels
+        self.interpolator = RegularGridInterpolator((np.arange(len(j_azt)), np.arange(len(i_elt))), self.pix_pos_proj, method='linear')
 
+    def __call__(self, ij, amp, ic, jc, sig, offset): # for curve_fit this time, not minuit
+        # amp, ic, jc, sig = pars # here the position is given in pixels and later converted to azel
+        if np.isnan(ic) or np.isnan(jc): # for some reason, maybe when we fall outise of the image, ic or jc can be NaNs
+            shape_pix_pos = np.shape(self.pix_pos_proj)
+            return np.zeros(shape_pix_pos[0]*shape_pix_pos[1])
+        if not 1 < ic < self.xs - 1 or not 1 < jc < self.xs - 1: # if we fall outside of map (or neighbours do)
+            shape_pix_pos = np.shape(self.pix_pos_proj)
+            # return np.zeros(shape_pix_pos[0]*shape_pix_pos[1])
+            return np.zeros(shape_pix_pos[0]*shape_pix_pos[1]) * np.nan # so it is discarded by the fitter
+        centre_pos = self.interpolator((ic, jc))
+        dist_deg = np.abs(np.degrees(dist_angle(self.pix_pos_patch, centre_pos)))
+        mytophat = np.where(dist_deg < sig, amp, 0)
+        mytophat += offset # we add a constant value to all pixels, to fit possible offset
+        full_map = np.zeros(12*self.nside_high**2)
+        full_map[self.useful_pix] = mytophat
+        full_map = hp.ud_grade(full_map, self.nside)
+        proj_map = hp.gnomview(full_map, rot=self.rot, reso=self.reso, xsize=self.xs, return_projected_map=True, no_plot=True).data
+        return np.ravel(proj_map * (1 - self.mask))
+    
 def fitgauss_img(mapij, ipos, jpos, xs, guess=None, doplot=False, distok=3, mytit='', nsig=1, fact=1,
-                ms=10, renorm=False, mynum=33, axs=None, verbose=False, reso=None, pack=None, g2d=None):
+                ms=10, renorm=False, mynum=33, axs=None, verbose=False, reso=None, pack=None, g2d=None, shape="gaussian"):
     # iipos, jjpos = np.meshgrid(ipos, jpos, indexing="ij")
     iipos = ipos # already 2D
     jjpos = jpos
@@ -1102,6 +1174,7 @@ def fitgauss_img(mapij, ipos, jpos, xs, guess=None, doplot=False, distok=3, myti
 
     ### Guess where the maximum is and the other parameters with a matched filter
     if guess is None:
+
         lobe_pos = (Ni//2, Nj//2)
         _, _, K = get_K(Ni, Nj)
         ft_phase = get_ft_phase(lobe_pos, Ni, Nj)
@@ -1114,8 +1187,20 @@ def fitgauss_img(mapij, ipos, jpos, xs, guess=None, doplot=False, distok=3, myti
         Kcent = (Kbin[:-1] + Kbin[1:])/2
         size_pix = reso/60 # degree
         # reso_instr = 0.92 # degree
-        reso_img = 1.036 # degree # test
-        ft_shape = fft2(gauss2D(Ni, Nj, x0=lobe_pos[0], y0=lobe_pos[1], reso=[reso_img/size_pix], normal=True))
+
+        if shape == "gaussian":
+            reso_img = 1.036 # degree # test
+            ft_shape = fft2(gauss2D(Ni, Nj, x0=lobe_pos[0], y0=lobe_pos[1], reso=[reso_img/size_pix], normal=True))
+        
+        elif shape == "tophat":
+            ### TEST
+            reso_img = 0.25 * conv_reso_fwhm # TEST
+            iipix, jjpix = np.meshgrid(np.arange(Ni), np.arange(Nj), indexing="ij")
+            print("shapes", np.shape(iipix))
+            tophat = np.where(np.sqrt((iipix - Ni//2)**2 + (jjpix - Nj//2)**2) < 0.25/size_pix, 1, 0)
+            ft_shape = fft2(tophat)
+            print(np.shape(ft_shape))
+            ### FIN TEST
 
         filtmapsn = get_filtmapsn(mapij * cos_win, nKbin, K, Kbin, Kcent, ft_shape, ft_phase)
 
@@ -1125,7 +1210,7 @@ def fitgauss_img(mapij, ipos, jpos, xs, guess=None, doplot=False, distok=3, myti
         max_i = int(np.mean(iipix[maxii]))
         max_j = int(np.mean(jjpix[maxii]))
         # guess = np.array([1e6, max_i, max_j, reso_img/conv_reso_fwhm])
-        guess = np.array([np.max(mapij), max_i, max_j, reso_img/conv_reso_fwhm])
+        guess = np.array([np.max(mapij), max_i, max_j, reso_img/conv_reso_fwhm, 0]) # we guess a null offset by default
         # guess = np.array([1e6, 95, 77, 0.5]) # fine-tuned for test
         if verbose:
             print("guess: amp = {}, i = {}, j = {}, sig = {}".format(guess[0], guess[1], guess[2], guess[3]))
@@ -1139,7 +1224,7 @@ def fitgauss_img(mapij, ipos, jpos, xs, guess=None, doplot=False, distok=3, myti
     # bounds=[[1e3, max_i - distok, max_j - distok, 0.6/conv_reso_fwhm], [1e8, max_i + distok, max_j + distok, 1.5/conv_reso_fwhm]]
     # popt, pcov = curve_fit(g2d, xx, mapij.ravel(), p0=guess, bounds=bounds)#, sigma=errpix.ravel())
     popt, pcov = curve_fit(g2d, xx, mapij.ravel(), p0=guess)#, sigma=errpix.ravel())
-    fitted = np.reshape(g2d(ipos, popt[0], popt[1], popt[2], popt[3]), (xs, xs))
+    fitted = np.reshape(g2d(ipos, popt[0], popt[1], popt[2], popt[3], popt[4]), (xs, xs))
     m = type("Foo", (object,), {})()
     m.values = popt
     m.errors = np.diag(pcov) # to be compatible with old code
@@ -1162,10 +1247,14 @@ def fitgauss_img(mapij, ipos, jpos, xs, guess=None, doplot=False, distok=3, myti
     
     
 
-def fit_one_tes(mymap, xs, reso, rot=np.array([0., 0., 0.]), doplot=False, verbose=False, guess=None, distok=3, mytit='', return_images=False, ms=10, renorm=False, azelguess=None, axs=None, pack=None, pointing_az=None, pointing_el=None, fact=1):
+def fit_one_tes(mymap, xs, reso, rot=np.array([0., 0., 0.]), doplot=False, verbose=False, guess=None, distok=3, mytit='', return_images=False, ms=10, renorm=False, azelguess=None, axs=None, pack=None, pointing_az=None, pointing_el=None, fact=1, shape="gaussian"):
     ### get the gnomview back into a np.array in order to fit it
     mm = mymap.copy()
     mapxy = hp.gnomview(mm, reso=reso, rot=rot, return_projected_map=True, xsize=xs, no_plot=True)#.data
+
+    # plt.figure()
+    # plt.imshow(mapxy)
+    # plt.show()
 
     gnom_proj = hp.projector.GnomonicProj(rot=rot, reso=reso, xsize=xs)
     x, y = gnom_proj.ij2xy()
@@ -1177,12 +1266,19 @@ def fit_one_tes(mymap, xs, reso, rot=np.array([0., 0., 0.]), doplot=False, verbo
     j_azt = azt_proj
 
     nside = int(np.sqrt(len(mm)/12))
-    if pointing_az is None or pointing_el is None:
-        print("Fitted without scanning strategy.")
-        g2d = gaussfitgnomproj(i_elt, j_azt, nside, rot, reso, xs, mask=mapxy.mask)
-    else:
-        print("Fitted with scanning strategy.")
-        g2d = gaussfitgnomproj_(i_elt, j_azt, nside, rot, reso, xs, pointing_az, pointing_el)
+    if shape == "gaussian":
+        if pointing_az is None or pointing_el is None:
+            print("Fitted without scanning strategy.")
+            g2d = gaussfitgnomproj(i_elt, j_azt, nside, rot, reso, xs, mask=mapxy.mask)
+        else:
+            print("Fitted with scanning strategy.")
+            g2d = gaussfitgnomproj_(i_elt, j_azt, nside, rot, reso, xs, pointing_az, pointing_el)
+    elif shape == "tophat":
+        # ### TEST
+        g2d = tophatfitgnomproj(i_elt, j_azt, nside, rot, reso, xs, mask=mapxy.mask)
+        # ### FIN TEST
+    elif shape == "tophat*gaussian":
+        raise NotImplementedError("shape == {} case not implemented yet".format(shape))
 
     if azelguess is not None:
         # try:
@@ -1195,7 +1291,11 @@ def fit_one_tes(mymap, xs, reso, rot=np.array([0., 0., 0.]), doplot=False, verbo
             Npix_side = len(dist_to_guess)
             # guess = np.array([1e4, argpix//Npix_side, argpix%Npix_side, 0.92])
             # guess = np.array([1e6, argpix//Npix_side, argpix%Npix_side, 0.5])
-            guess = np.array([np.max(mapxy), argpix//Npix_side, argpix%Npix_side, 0.5])
+            guess = np.array([np.max(mapxy), argpix//Npix_side, argpix%Npix_side, 0.5, 0]) # we guess a null offset by default
+
+            # ### TEST
+            # guess = np.array([np.max(mapxy), argpix//Npix_side, argpix%Npix_side, 0.25])
+            # ### FIN TEST
 
             # plt.figure()
             # plt.imshow(dist_to_guess)
@@ -1216,11 +1316,11 @@ def fit_one_tes(mymap, xs, reso, rot=np.array([0., 0., 0.]), doplot=False, verbo
     # i_elt = j_azt.copy()
     # j_azt = i_elt_.copy()
     if doplot:
-        m, fitted, fig_axs, ijres, ijerr = fitgauss_img(mapxy, i_elt, j_azt, xs, guess=guess, doplot=doplot, distok=distok, mytit=mytit, ms=ms, renorm=renorm, axs=axs, verbose=verbose, reso=reso, pack=pack, g2d=g2d, fact=fact)
+        m, fitted, fig_axs, ijres, ijerr = fitgauss_img(mapxy, i_elt, j_azt, xs, shape=shape, guess=guess, doplot=doplot, distok=distok, mytit=mytit, ms=ms, renorm=renorm, axs=axs, verbose=verbose, reso=reso, pack=pack, g2d=g2d, fact=fact)
         if verbose:
             print(m.values)
     else:
-        m, fitted, ijres, ijerr = fitgauss_img(mapxy, i_elt, j_azt, xs, guess=guess, doplot=doplot, distok=distok, mytit=mytit, ms=ms, renorm=renorm, verbose=verbose, reso=reso, pack=pack, g2d=g2d, fact=fact)
+        m, fitted, ijres, ijerr = fitgauss_img(mapxy, i_elt, j_azt, xs, shape=shape, guess=guess, doplot=doplot, distok=distok, mytit=mytit, ms=ms, renorm=renorm, verbose=verbose, reso=reso, pack=pack, g2d=g2d, fact=fact)
 
     if return_images:
         del g2d
@@ -1384,12 +1484,6 @@ def read_data(datadir, remove_t0=True, year_data="2022", raw=False):
     ----------
     datadir : string
         Full path of the directory where the raw data is stored
-        ex/ '/Volumes/QubicData/Calibration/2022-07-14/
-    remove_t0 : bool
-        subtracts the time of the first sample to the time vector, by default True.
-
-    Returns
-    -------
     tt : time for TOD
     tod : the TODs for all detectors
     thk : time for housekeeping data
@@ -1421,7 +1515,7 @@ def read_data(datadir, remove_t0=True, year_data="2022", raw=False):
     Rfeedback = []
     for asic in [1, 2]:
         Rfeedback.append(a.Rfeedback(asic))
-        vbias_raw = a.timeline_vbias(asic=asic, TES=None)# * 1e-6 # it is originally microV --> should we put it in V?
+        vbias_raw = a.timeline_vbias(asic=asic, TES=None) # Vbias is in V!! it is ~3 V
         if not raw:
             vbias.append(np.interp(tt, a.timeaxis(asic=asic), vbias_raw)) # len(tt) points
         else:
@@ -1670,7 +1764,6 @@ def compute_secondary_data(ObsSite, speedmin, data_step_one, det_pos=None, tshif
         azmoon, elmoon = get_azel_moon(ObsSite, tt, tinit, doplot=False)
         ### Corrected azimuth and elevation
         newazt, newelt = get_azel_as_zenith(azt, elt, azmoon, elmoon, boresight_angle=boresight_angle, det_pos=det_pos) # change the coordinates at the map creation level from the real posiiton of the Moon first to be able to fit the angular distance and orientation of the shift of each detector on the sky
-        print(np)
         print("shape scantype", np.shape(scantype))
         print("shape newazt", np.shape(newazt))
         data = [tt, tinit, alltod, QPidx, azt, elt, newazt, newelt, scantype, Tbath, T1K, ifile, thk, az, el, boresight_angle, vbias, Rfeedback, vmedian] # the data that could be useful later in the analysis
@@ -1739,7 +1832,7 @@ def make_coadded_maps(allTESNum, data=None, tshift=None, raw=False,
         if np.shape(tshift):
             tshift = None
     if not raw:
-        tt, tinit, alltod, _, azt, elt, newazt_, newelt_, scantype, Tbath, T1K, ifile, _, _, _, boresight_angle, _, _, vmedian = data
+        tt, tinit, alltod, _, azt, elt, newazt_, newelt_, scantype, Tbath, T1K, ifile, _, _, _, boresight_angle, Rfeedback, Vbias, vmedian = data
         thk = None
     else:
         t_raw, tinit, tod_raw, _, newazt_, newelt_, scantype, Tbath, T1K, ifile, thk, _, _, boresight_angle, _, _, vmedian = data
@@ -1774,9 +1867,9 @@ def make_coadded_maps(allTESNum, data=None, tshift=None, raw=False,
                     continue
             TESNum = allTESNum[i]
             iTES = TESNum - 1
+            ndet_per_asic = 128
+            i_asic = iTES // ndet_per_asic
             if raw:
-                ndet_per_asic = 128
-                i_asic = iTES // ndet_per_asic
                 iTES_asic = iTES % ndet_per_asic
             else:
                 iTES_asic = iTES
@@ -1826,7 +1919,7 @@ def make_coadded_maps(allTESNum, data=None, tshift=None, raw=False,
                                                              doplot=doplot, check_back_forth=check_back_forth, clean_tod=clean_tod,
                                                              ObsName=ObsName, new_method_clean=new_method_clean, tshift=tshift,
                                                              theo_sb=theo_sb, more=more, window=window,
-                                                             boresight_angle=boresight_angle)
+                                                             boresight_angle=boresight_angle, Rfeedback=Rfeedback[i_asic], Vbias=Vbias[i_asic])
             print('OK', flush=True)
     else:
         print('using a parallel loop : no output will be given while processing... be patient...')
@@ -2098,6 +2191,7 @@ def rot_trans_scale2d_pts(x, pars):
 
 
 def rotate_2d_zen(data, theta_rot): # data_in (npoints, 3), theta_rot (3) in degrees
+    # data is the cartesian position, theta_rot is the angle of the rotation
     theta_x, theta_y, theta_z = np.radians(theta_rot)
     rot_mat_x = get_simple_rotation_matrix(axis="x", angle=theta_x)
     rot_mat_y = get_simple_rotation_matrix(axis="y", angle=theta_y)
@@ -2223,7 +2317,7 @@ def polar2cartesian(r, theta, axis="first"):
     elif axis == "last":
         return np.moveaxis(res, 0, -1)
 
-# get the angle between two points (of shape (..., 3))
+# get the angle in radians between two points in cartesian coordinates (of shape (..., 3))
 def dist_angle(vec_A, vec_B):
     cos_angle = np.einsum("...j,...j->...", vec_A, vec_B)/(np.linalg.norm(vec_A, axis=-1) * np.linalg.norm(vec_B, axis=-1))
     mask = np.logical_and(1<cos_angle, cos_angle<1 + 1e-8)
@@ -2343,7 +2437,7 @@ def get_azel_as_zenith(azt, elt, azt_source, elt_source, boresight_angle=0, det_
         angle_alpha[~np.isfinite(angle_alpha)] = 0 # at the pixel pointing at calsource or if problem for a scan
         angle_beta[~np.isfinite(angle_beta)] = 30 # if problem for a scan
 
-        # here we want 3D in order to rotate and get the new azimuth elevation that I can compare with the original ones
+        # here we want 3D in order to rotate and convert alpha to azimuth (90° rotation)
         new_pointing = spherical2cartesian(sphere_radius, angle_alpha, 90 - angle_beta, coord="horizontal", axis="first") # beta is 90 - elevation!
         pre_rotation_matrix = get_simple_rotation_matrix("z", np.radians(90 + boresight_angle)) # rotation x --> y # boresight_angle is used here to make the final beam "vertical"
 
@@ -2361,7 +2455,6 @@ def print_keys(d, keys):
         print(' - {:25}: {}'.format(key, d[key]))
     print('\n')
 
-### This function retrieves the peaks information as a function of frequency, for each of the MultiBandInstrument sub-bands
 ### This function retrieves the peaks information as a function of frequency, for each of the MultiBandInstrument sub-bands
 def get_peaks_configuration(d, doplot=False, idet=None, debug=False):
     if d['config'] == 'TD':
@@ -2431,7 +2524,7 @@ def get_peaks_configuration(d, doplot=False, idet=None, debug=False):
 
     return thetas, phis, vals, nus, q_instrument
 
-def get_centredet_peak_configuration(d, doplot=False):
+def get_centredet_peaks_configuration(d, doplot=False):
 
     print_keys(d, ['config', 'instrument_type', 'synthbeam', 'use_synthbeam_file', 'synthbeam_fraction', 'synthbeam_kmax'])
     try:
@@ -2559,6 +2652,8 @@ def observation_dirs_moon(ObsDate, rise_or_set, datadir):
     # "2026-08-27_set", "2026-08-27_rise",
     # "2026-08-28_set", "2026-08-28_rise",
     # "2026-08-29_set"]
+    # november 2026
+    # ["2026-11-17_set"]
 
     LaPuna_QUBIC = {"lat":-24.186583*u.deg,
                 "lon":-66.478*u.deg,
@@ -2957,8 +3052,8 @@ def stack_maps_same_TES():
     return
 
 
-
-class moon_model_burgdorf(): # quite a clumsy class, just to simplify code
+### Moon model from Martin Burgdorf
+class moon_model_burgdorf(): # just to simplify and organise code
 
     def __init__(self, nu_interval, nside, moon_pos, moon_angrad, moon_phase_angle, dist_MS, nu_resol=None):
 
@@ -3006,7 +3101,7 @@ class moon_model_burgdorf(): # quite a clumsy class, just to simplify code
         if nu_resol is None:
             n_nus = 100
             self.nu_resol = (nu_interval[1] - nu_interval[0])/n_nus # Hz
-            print("nu_resol = {} Hz".format(round(self.nu_resol, 2)))
+            print("nu_resol = {} GHz".format(round(self.nu_resol*1e-9, 3)))
         else:
             self.nu_resol = nu_resol
             n_nus = int((nu_interval[1] - nu_interval[0])/nu_resol)
@@ -3052,7 +3147,7 @@ class moon_model_burgdorf(): # quite a clumsy class, just to simplify code
     def nu2P_pix(self, ): # power emitted by Moon in a frequency range nu_interval per pixel
         Tbs = self.get_disc_integrated_Moon_TB_interp(self.nus)
         I_nus = self.Tb2I(Tbs, self.nus)
-        # we integrate the emission for each nu and in the solid angle of a pixel
+        # we average the emission in the nu range and integrate it in the solid angle of a sky pixel
         P = np.sum(I_nus * (self.nus_bins[1:] - self.nus_bins[:-1])) / (self.nus_bins[-1] - self.nus_bins[0]) * self.pixel_solid_angle
         return P
     def get_moon_map_W(self, ): # map of the Moon in nu_interval in Watt
@@ -3084,4 +3179,276 @@ class moon_model_burgdorf(): # quite a clumsy class, just to simplify code
         map_moon_K = self.P2Tb(map_moon_W, np.mean(self.nus))
         Tb_pixel = self.P2Tb(power_pixel, np.mean(self.nus))
         print("max map_moon_K, Tb_pixel", np.max(map_moon_K), Tb_pixel)
-        return map_moon_K, Tb_pixel # this should account for the coverage of the Moon
+        return map_moon_K, power_pixel, Tb_pixel # this should account for the coverage of the Moon
+
+
+### Data unit conversions for QUBIC observations
+
+def ADU2I(ADU, Rfb, offset=None, R1adjust=1.0, flip=False):
+    ''' 
+    This is the magic formula to convert the measured output of the TES to current
+    the voltage (ADU) returned by the TES is converted to a current in uA        
+    '''
+    q_ADC = 20./(2**16-1)
+    G_FLL = (10.4 / 0.2) * Rfb
+    I = (1e6 / 2**7 * q_ADC/G_FLL * R1adjust) * ADU
+    if flip:
+        I = -I
+    if offset is not None:
+        I += offset
+    return I
+
+def I2ADU(I, Rfb, offset=None, R1adjust=1.0, flip=False): # this takes uA and gives ADU
+    ''' 
+    Reverse operation to ADU2I
+    '''
+    if offset is not None:
+        I -= offset
+    if flip:
+        I = -I
+    q_ADC = 20./(2**16-1)
+    G_FLL = (10.4 / 0.2) * Rfb
+    ADU = I / (1e6 / 2**7 * q_ADC/G_FLL * R1adjust) #+ 0xffff # might have to get rid of the 1e6 factor if Vbias is in V instead of microV?
+    return ADU
+
+def ADU2P(ADU, Rfeedback, Vbias, offset=None, flip=False):
+    Rshunt = 10.e-3  # 10mOhm, mail from M.Piat to M.Salatino 2017-08-10
+    Rbias = 10.e3   # 10kOhm, mail from M.Piat to M.Salatino 2017-08-10
+    timeline_Ites = ADU2I(ADU, Rfeedback, flip=flip, offset=offset) * 1e-6 # uA
+    timeline_Vtes = Rshunt*(Vbias/Rbias - timeline_Ites)
+    timeline_Ptes = timeline_Ites*timeline_Vtes
+    return timeline_Ptes
+
+def P2ADU(TOD_P, Vbias, Rfeedback, offset=None, flip=False): # je pense qu'il y a un problème d'unités quelque part
+    Rshunt = 10.e-3  # 10mOhm, mail from M.Piat to M.Salatino 2017-08-10
+    Rbias = 10.e3   # 10kOhm, mail from M.Piat to M.Salatino 2017-08-10
+    delta = (Vbias / Rbias)**2 - 4 * TOD_P / Rshunt
+    # Ites_P = (Vbias / Rbias + np.sqrt(delta)) / 2
+    Ites_M = (Vbias / Rbias - np.sqrt(delta)) / 2
+    Ites = Ites_M
+    ADU = I2ADU(Ites * 1e6, Rfeedback, flip=flip, offset=offset)
+    return ADU
+
+
+
+def save_maps_oneTES(TESNum, allObsNames):
+    # it would be nice to have a clean code for one TES one obs and then use it efficiently
+    # if we want one TES all obs it has to read all files nTES times
+    # but if we want one obs all TES we just have to read them once
+
+    # Même pour toutes les obs
+
+    dir_plots = "/Users/huchet/qubic/qubic/scripts/MoonProject/figures/"
+    dir_rawdata = "/Users/huchet/Documents/code/data/ComissioningTD/"
+    dir_agregated_data = "/Users/huchet/Documents/code/data/ComissioningTD/by_obs/"
+    dir_map = "/Users/huchet/Documents/code/scripts/MoonProject/"
+
+    new_method_clean = True # do we use the known det l.o.s.
+
+    config = 'TD'
+    instrument_type = 'MB'
+    nf_sub = 11
+    d = update_dict(config, instrument_type, nf_sub, nside=512)
+
+    thetas, phis, vals, nus, qi = get_centredet_peaks_configuration(d, doplot=True)
+
+    thetas_det = thetas[:, :] # radians, 90 - elevation
+    phis_det = phis[:, :] # radians, azimuth
+    theo_sb = [thetas_det, phis_det]
+    nside = 512 # 256, 340
+
+    boresight_angle = -2.5#-3.2 # deg
+    speedmin = 0.1
+
+    # Spécifique obs
+
+    for ObsName in allObsNames:
+        # "2026-07-26_rise" not as good as the others for TES 218
+        # both "2026-07-28_rise" and "2026-07-29_set" too noisy, the Moon is (barely) visible only in a small number of TES
+        year_data = ObsName[:4]
+        ObsDate = ObsName[:10]
+        scanning = ObsName[11:]
+        datadir = observation_dirs_moon(ObsDate, scanning, dir_rawdata)
+        # print("{} folders, from {} to {}".format(len(datadir), datadir[0], datadir[-1]))
+
+        if year_data == "2022":
+            Obs_Site = Salta_CNEA
+            azqubic = 116.4
+        elif year_data == "2026":
+            Obs_Site = LaPuna_QUBIC
+            azqubic = 0
+        tshift = dict_already_computed_tshifts[ObsName]
+
+        agregated_data_filename = dir_agregated_data + "{}_agregated_data".format(ObsName)
+        try:
+            data_TOD_step_one = pickle.load( open( agregated_data_filename, "rb" ) )
+            print("Read file {}".format(agregated_data_filename))
+        except FileNotFoundError:
+            data_TOD_step_one = read_many_files(azqubic, datadir=datadir, year_data=year_data)
+            pickle.dump( data_TOD_step_one, open( agregated_data_filename, "wb" ) )
+            print("Saved file {}".format(agregated_data_filename))
+
+        # noir - blanc --> tshift trop négatif
+        # blanc - noir --> tshift trop positif
+
+        # when fitting order 0, new_method_clean is False
+        if new_method_clean:
+            full_det_pos_zen = np.load('full_det_pos_zen.npy')
+            # full_det_pos_zen[oneTESNum[0] -  1] = [ijres[1], ijres[0]] # trick when we fit this TES only in the next cells
+        else:
+            full_det_pos_zen = None
+
+        data_TOD = compute_secondary_data(Obs_Site, speedmin, data_TOD_step_one, det_pos=full_det_pos_zen, tshift=tshift, boresight_angle=boresight_angle, doplot=False)
+        window = None
+
+        # data = [tt, tinit, alltod, QPidx, azt, elt, newazt, newelt, scantype, Tbath]
+        onemap, _, _, _, _ = make_coadded_maps([TESNum], data=data_TOD,
+                                                nside=nside, doplot=False, parallel=False, tshift=tshift,
+                                                check_back_forth=True, clean_tod=True, ObsName=ObsName,
+                                                det_pos=full_det_pos_zen, new_method_clean=new_method_clean,
+                                                theo_sb=theo_sb, more=scanning, window=window) # -1.35 for TES 96, -0.5 environ pour TES 93?
+        
+        if not new_method_clean:
+            # maps centered at telescope line of sight putting the Moon at zenith
+            file_name = "onemap-{}_{}_nside{}_zenith_tshift{}_boresight{}.pkl".format(ObsDate, scanning, nside, tshift, boresight_angle)
+        else:
+            # maps centered at detector line of sight putting the Moon at zenith
+            file_name = "onemap-{}_{}_nside{}_zenith_det_tshift{}_boresight{}.pkl".format(ObsDate, scanning, nside, tshift, boresight_angle)
+
+        pickle.dump( [TESNum, onemap[0]], open( dir_map + file_name, "wb" ) )
+        print("Saved {}".format(file_name))
+    
+        del data_TOD_step_one, data_TOD
+    return
+
+def intercal_maps(TESNum, allObsNames):
+    new_method_clean = True
+
+    dir_map = "/Users/huchet/Documents/code/scripts/MoonProject/"
+    nside = 512 # 256, 340
+    boresight_angle = -2.5#-3.2 # deg
+
+    size_m = 30 # deg
+    reso = 5 # arcmin
+    Npix = int(size_m/reso*60)
+    Npix += (1 - Npix%2)
+    zenith = [0, 90, 0]
+
+    for ObsName in allObsNames:
+        # "2026-07-26_rise" not as good as the others for TES 218
+        # both "2026-07-28_rise" and "2026-07-29_set" too noisy, the Moon is (barely) visible only in a small number of TES
+        ObsDate = ObsName[:10]
+        scanning = ObsName[11:]
+        tshift = dict_already_computed_tshifts[ObsName]
+
+        if not new_method_clean:
+            # maps centered at telescope line of sight putting the Moon at zenith
+            file_name = "onemap-{}_{}_nside{}_zenith_tshift{}_boresight{}.pkl".format(ObsDate, scanning, nside, tshift, boresight_angle)
+        else:
+            # maps centered at detector line of sight putting the Moon at zenith
+            file_name = "onemap-{}_{}_nside{}_zenith_det_tshift{}_boresight{}.pkl".format(ObsDate, scanning, nside, tshift, boresight_angle)
+
+        _, onemap = pickle.load( open( dir_map + file_name, "rb" ) )
+        onemap = onemap[0] # might want to change that in the future
+
+        resfit, ijres, ijerr = fit_one_tes(onemap, xs=Npix, reso=reso, rot=zenith, return_images=False, renorm=True, doplot=False, azelguess=None, verbose=False)
+        # amp, ipos, jpos, fwhm
+        saved_data = [resfit.values[0], ijres[0], ijres[1], resfit.values[3]]
+        saved_errors = [resfit.errors[0], ijerr[0], ijerr[1], resfit.errors[3]]
+        print("saved_data", saved_data)
+        print("saved_errors", saved_errors)
+
+        filename = dir_map + "order0_fit/{}_TES{}_fitorder0.npy".format(ObsName, TESNum)
+        np.save(filename, [saved_data, saved_errors])
+        print("Saved {}".format(filename))
+
+def stack_maps(TESNum, allObsNames, doplot=False):
+    new_method_clean = True
+    
+    dir_map = "/Users/huchet/Documents/code/scripts/MoonProject/"
+    nside = 512 # 256, 340
+    boresight_angle = -2.5#-3.2 # deg
+
+    size_m = 30 # deg
+    reso = 3 # arcmin
+    Npix = int(size_m/reso*60)
+    Npix += (1 - Npix%2)
+    zenith = [0, 90, 0]
+    nobs = len(allObsNames)
+    intercal_fact = np.zeros(nobs)
+    all_maps = np.zeros((hp.nside2npix(nside), nobs))
+    all_maps = np.ma.masked_array(np.zeros((hp.nside2npix(nside), nobs)), np.zeros_like(all_maps))
+    if not new_method_clean:
+        # maps centered at telescope line of sight putting the Moon at zenith
+        str_method = ""
+    else:
+        # maps centered at detector line of sight putting the Moon at zenith
+        str_method = "_det"
+        
+    for i_obs, ObsName in enumerate(allObsNames):
+        # "2026-07-26_rise" not as good as the others for TES 218
+        # both "2026-07-28_rise" and "2026-07-29_set" too noisy, the Moon is (barely) visible only in a small number of TES
+        year_data = ObsName[:4]
+        ObsDate = ObsName[:10]
+        scanning = ObsName[11:]
+        tshift = dict_already_computed_tshifts[ObsName]
+
+        file_name_in = "onemap-{}_{}_nside{}_zenith{}_tshift{}_boresight{}.pkl".format(ObsDate, scanning, nside, str_method, tshift, boresight_angle)
+
+        _, onemap = pickle.load( open( dir_map + file_name_in, "rb" ) )
+        onemap = onemap[0] # might want to change that in the future
+
+        filename = dir_map + "order0_fit/{}_TES{}_fitorder0.npy".format(ObsName, TESNum)
+        saved_data, saved_errors = np.load(filename)
+        print("Read {}".format(filename))
+
+        # might want to check if positions are aligned
+
+        intercal_fact[i_obs] = saved_data[0] # amplitude of Gaussian fit of order 0
+
+        mask_UNSEEN = onemap == hp.UNSEEN
+
+        # in the future we want to stack maps at TOD level, so need to read agregated data
+        # and then do the stacked map iteratively from TOD of all obs in order to get good errorbars
+        all_maps[:, i_obs] = np.ma.masked_array(onemap, mask=mask_UNSEEN) / intercal_fact[i_obs]
+    stacked_map = np.ma.median(all_maps, axis=1)
+    stacked_map *= np.mean(intercal_fact)
+    file_name_out = "stackedmap-TES{}_nside{}_zenith{}_boresight{}.pkl".format(TESNum, nside, str_method, boresight_angle)
+
+    stacked_map[stacked_map.mask] = hp.UNSEEN
+
+    pickle.dump( [intercal_fact, stacked_map], open( dir_map + file_name_out, "wb" ) )
+
+    if doplot:
+        plt.set_cmap("viridis")
+        print(np.shape(stacked_map))
+        stacked_map_proj = hp.gnomview(stacked_map, rot=zenith, xsize=Npix, reso=reso, return_projected_map=True)
+        vmax = 4e4
+        vmin = -5e3 #-vmax
+
+        X = np.arange(len(stacked_map_proj))
+        Y = np.arange(len(stacked_map_proj[0]))
+        XX, YY = np.meshgrid(X, Y) # pixel units, just for the interpolation
+
+        no_UNSEEN_mask = ~stacked_map_proj.mask
+
+        print("{}/{} UNSEEN pixels.".format(np.sum(~no_UNSEEN_mask), np.prod(np.shape(stacked_map_proj))))
+
+        print(np.shape(XX))
+        print(np.shape(XX[no_UNSEEN_mask]))
+
+        mapsb_interpolator = LinearNDInterpolator(np.moveaxis([XX[no_UNSEEN_mask], YY[no_UNSEEN_mask]], 0, -1), stacked_map_proj[no_UNSEEN_mask])
+        new_stacked_map_proj = mapsb_interpolator(np.moveaxis([XX, YY], 0, -1))
+        
+        fig, ax = plt.subplots(1, 1, figsize=(6, 7))
+        ax.imshow(new_stacked_map_proj, vmin=vmin, vmax=vmax)
+        ax.set_title("TES {}, stacked observations".format(TESNum))
+        ticks = np.linspace(0, Npix, 6)
+        ticklabels = np.round((ticks - Npix/2) * reso / 60)
+        ax.set_xticks(ticks, ticklabels)
+        ax.set_yticks(ticks, ticklabels)
+        ax.set_xlabel("Dist to centre [deg]")
+        ax.set_ylabel("Dist to centre [deg]")
+        fig.tight_layout()
+        fig.savefig("figures/stackedmap_TES{}_nside{}_zenith{}_boresight{}.png".format(TESNum, nside, str_method, boresight_angle), dpi=1000)
+        plt.show()

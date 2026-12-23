@@ -1449,6 +1449,7 @@ class QubicInstrument(Instrument):
         if self.ripples:
             return ConvolutionRippledGaussianOperator(self.filter.nu, **keywords)
         fwhm = self.synthbeam.peak150.fwhm * (150e9 / self.filter.nu)
+        # print("fwhm = {} at nu = {}".format(fwhm, self.filter.nu))
         if "ripples" in keywords.keys():
             del keywords["ripples"]
         return HealpixConvolutionGaussianOperator(fwhm=fwhm, **keywords)
@@ -1582,13 +1583,17 @@ class QubicInstrument(Instrument):
         else:
             rotation = sampling.cartesian_galactic2instrument
 
-        try:
+        # ah: replacing with a clear test to reduce potential misunderstanding
+        # --> it seems that self.use_file affects more than just sb calfile use,
+        # maybe change that and rename the variable?
+        if self.use_file: #try:
             thetas = self.thetafits
             phis = self.phifits
             vals = self.valfits
             freqs = self.freqs
-        except:
-            thetas, phis, vals = QubicInstrument._peak_angles(scene, self.filter.nu, self.detector.center, self.synthbeam, horn, primary_beam)
+        else: #except:
+            # thetas, phis, vals = QubicInstrument._peak_angles(scene, self.filter.nu, self.detector.center, self.synthbeam, horn, primary_beam)
+            thetas, phis, vals = 0, 0, 0 # it will be computed in the QubicInstrument._get_projection_operator function
             freqs = 0 # not useful if usefile is None
 
         return QubicInstrument._get_projection_operator(
